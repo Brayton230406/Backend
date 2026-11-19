@@ -1,0 +1,11 @@
+import { Router } from 'express';
+import products from './products.routes.js';
+import auth from './auth.routes.js';
+import orders from './orders.routes.js';
+import admin from './admin.routes.js';
+const api = Router();
+api.use(products);
+api.use(auth);
+api.use(orders);
+api.use(admin);
+export default api;
