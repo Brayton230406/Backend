@@ -11,6 +11,9 @@ const prefix = '/api/v1';
 after(() => pool.end());
 
 test('sirve la tienda y la vista Vue y protege rutas privadas', async () => {
+  const root = await api.get('/api/v1').expect(200);
+  assert.equal(root.body.data.version, 'v1');
+  assert.equal(root.body.data.rutas.productos, '/api/v1/productos');
   await api.get('/database/michoks-68.sql').expect(404);
   await api.get(prefix + '/admin/esquema').expect(401);
   await api.post(prefix + '/pedidos').send({}).expect(401);
