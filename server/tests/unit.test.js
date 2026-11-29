@@ -1,3 +1,4 @@
+import { scryptSync } from 'node:crypto';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { items } from '../lib/http.js';
@@ -9,6 +10,7 @@ test('cantidades y productos duplicados se rechazan',()=>{
 });
 test('contraseñas con sal y verificación segura',async()=>{
  const hash=await hashPassword('Una-clave-larga-123');
+ assert.match(hash, /^\$2[ab]\$/);
  assert.notEqual(hash,await hashPassword('Una-clave-larga-123'));
  assert.equal(await verifyPassword('Una-clave-larga-123',hash),true);
  assert.equal(await verifyPassword('incorrecta',hash),false);
@@ -17,4 +19,14 @@ test('contraseñas con sal y verificación segura',async()=>{
 test('68 tablas sin contraseñas ni tokens en metadatos públicos administrativos',()=>{
  const tables=metadata(); assert.equal(tables.length,68);
  assert.ok(tables.every(t=>t.primaryKey.length && !t.columns.some(c=>['password_hash','token_hash','token_invitado'].includes(c.name))));
+});
+
+test('verifica las cuentas existentes y conserva contraseñas largas sin truncarlas', async () => {
+  const password = 'Anterior-valida-123', salt = 'ab'.repeat(16);
+  const legacy = 'scrypt$' + salt + '$' + scryptSync(password, salt, 64).toString('hex');
+  assert.equal(await verifyPassword(password, legacy), true);
+  const prefix = 'á'.repeat(40);
+  const hash = await hashPassword(prefix + 'A');
+  assert.equal(await verifyPassword(prefix + 'A', hash), true);
+  assert.equal(await verifyPassword(prefix + 'B', hash), false);
 });

@@ -1,7 +1,12 @@
 import { Router } from 'express';
 import * as products from '../controllers/product.controller.js';
+import { requireAuth, requireRole } from '../middleware/auth.js';
 const api = Router();
+const admin = [requireAuth, requireRole('administrador')];
 api.get('/productos',products.list);
 api.get('/productos/categorias',products.categories);
 api.get('/productos/:id',products.get);
+api.post('/productos', ...admin, products.create);
+api.put('/productos/:id', ...admin, products.replace);
+api.delete('/productos/:id', ...admin, products.remove);
 export default api;

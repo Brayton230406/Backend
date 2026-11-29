@@ -3,7 +3,7 @@ export class HttpError extends Error {
 }
 export function ok(res, data, status = 200, meta) { return res.status(status).json({ status: 'success', data, ...(meta ? { meta } : {}) }); }
 export function text(value, name, max = 180) {
-  if (typeof value !== 'string' || !value.trim() || value.trim().length > max) throw new HttpError(422, `${name}: texto obligatorio de hasta ${max} caracteres.`);
+  if (typeof value !== 'string' || !value.trim() || /[\u0000-\u001f\u007f]/u.test(value.trim()) || value.trim().length > max) throw new HttpError(422, `${name}: texto obligatorio de hasta ${max} caracteres.`);
   return value.trim();
 }
 export function id(value) {

@@ -1,6 +1,6 @@
 import schema from '../config/schema.json' with {type:'json'};
 import { transaction } from '../config/db.js';
-import { models } from '../orm/sequelize.js';
+import { prisma } from '../orm/prisma.js';
 import { HttpError } from '../lib/http.js';
 // Nombres SQL siempre tomados de la lista cerrada del esquema adjunto.
 const quote = value => '"'+value+'"';
@@ -14,17 +14,30 @@ function columns(t) { return t.columns.filter(c=>!hidden.has(c.name)).map(c=>quo
 export async function list(name,limit,offset) {
   const t=table(name);
   const attributes=t.columns.filter(c=>!hidden.has(c.name)).map(c=>c.name);
-  const {rows,count} = await models[name].findAndCountAll({ attributes, order:t.primaryKey.map(key=>[key,'ASC']), limit, offset, raw:true });
-  return {rows,total:count};
+  const model=prisma[name];
+  if (!model) throw new HttpError(500,'El modelo Prisma no está disponible.');
+  const select=Object.fromEntries(attributes.map(key=>[key,true]));
+  const [rows,total]=await prisma.$transaction([
+    model.findMany({select, orderBy:t.primaryKey.map(key=>({[key]:'asc'})), take:limit, skip:offset}),
+    model.count(),
+  ]);
+  return { rows:JSON.parse(JSON.stringify(rows, (_key,value)=>typeof value==='bigint' ? value.toString() : value)), total };
 }
 export async function get(name,key) {
   const t=table(name);
   if (!key || typeof key !== 'object' || Array.isArray(key) || Object.keys(key).some(field=>!t.primaryKey.includes(field))) throw new HttpError(422,'Clave inválida.');
-  for (const field of t.primaryKey) if (typeof key[field] !== 'string' || !key[field].trim()) throw new HttpError(422,`Falta clave ${field}.`);
-  const attributes=t.columns.filter(c=>!hidden.has(c.name)).map(c=>c.name);
-  const row=await models[name].findOne({attributes,where:key,raw:true});
+  const where={};
+  for (const field of t.primaryKey) {
+    if (typeof key[field] !== 'string' || !key[field].trim()) throw new HttpError(422,`Falta clave ${field}.`);
+    const type=t.columns.find(column=>column.name===field).type;
+    if (type==='BIGINT') { try { where[field]=BigInt(key[field]); } catch { throw new HttpError(422,`Clave ${field} inválida.`); } }
+    else if (type==='INTEGER' || type==='SMALLINT') { const n=Number(key[field]); if (!Number.isSafeInteger(n)) throw new HttpError(422,`Clave ${field} inválida.`); where[field]=n; }
+    else where[field]=key[field];
+  }
+  const select=Object.fromEntries(t.columns.filter(c=>!hidden.has(c.name)).map(c=>[c.name,true]));
+  const row=await prisma[name].findFirst({where,select});
   if (!row) throw new HttpError(404,'Registro no encontrado.');
-  return row;
+  return JSON.parse(JSON.stringify(row,(_key,value)=>typeof value==='bigint' ? value.toString() : value));
 }
 export async function write(name,operation,key,input) {
   const t=table(name);

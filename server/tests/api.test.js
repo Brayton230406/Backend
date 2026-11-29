@@ -11,6 +11,10 @@ const prefix = '/api/v1';
 after(() => pool.end());
 
 test('sirve la tienda y la vista Vue y protege rutas privadas', async () => {
+  const origin = 'https://brayton230406.github.io';
+  await api.options('/api/productos').set('Origin',origin).set('Access-Control-Request-Method','GET').expect('Access-Control-Allow-Origin',origin);
+  const unrelated = await api.get('/api/v1').set('Origin','https://example.test');
+  assert.equal(unrelated.headers['access-control-allow-origin'], undefined);
   const root = await api.get('/api/v1').expect(200);
   assert.equal(root.body.data.version, 'v1');
   assert.equal(root.body.data.rutas.productos, '/api/v1/productos');
@@ -62,6 +66,8 @@ test('PostgreSQL: cuenta, carrito, pedido, inventario y administración', {
   await api.get(prefix + '/auth/me').set('Authorization', 'Bearer ' + tampered).expect(401);
 
   await api.get(prefix + '/admin/esquema').set('Authorization', token).expect(403);
+  await api.get('/api/pedidos').set('Authorization', token).expect(403);
+  await api.post('/api/productos').set('Authorization', token).send({}).expect(403);
   const items = [{id_producto: id, cantidad: 2}];
   await api.put(prefix + '/carrito').set('Authorization', token).send({items, previos: []}).expect(200);
   await api.put(prefix + '/carrito').set('Authorization', token).send({items: [], previos: []}).expect(409);
@@ -69,7 +75,7 @@ test('PostgreSQL: cuenta, carrito, pedido, inventario y administración', {
   const {body: cart} = await api.get(prefix + '/carrito').set('Authorization', token).expect(200);
   assert.equal(Number(cart.data[0].cantidad), 2);
   await api.post(prefix + '/pedidos').set('Authorization', token).send({items:[{id_producto:id,cantidad:3}],modalidad_entrega:'retiro'}).expect(409);
-  const {body: before} = await api.get(prefix + '/pedidos').set('Authorization', token).expect(200);
+  const {body: before} = await api.get(prefix + '/pedidos/mis-pedidos').set('Authorization', token).expect(200);
   assert.deepEqual(before.data, []);
   const {body: order} = await api.post(prefix + '/pedidos').set('Authorization', token).send({
     items, desde_carrito:true, modalidad_entrega:'delivery', direccion:'Dirección de prueba', ciudad:'Quito',
@@ -93,6 +99,13 @@ test('PostgreSQL: cuenta, carrito, pedido, inventario y administración', {
   await api.get(prefix + '/auth/me').set('Authorization', token).expect(401);
 
   const adminToken = await signIn(admin);
+  await api.get('/api/pedidos').set('Authorization', adminToken).expect(200);
+  const baseProduct = await pool.query('SELECT id_marca,id_presentacion FROM producto WHERE id_producto=$1', [id]);
+  const fields = {...baseProduct.rows[0], sku: 'crud-' + suffix, nombre: 'Producto CRUD', precio_base: '9.50'};
+  const {body: created} = await api.post('/api/productos').set('Authorization', adminToken).send(fields).expect(201);
+  const productPath = '/api/productos/' + created.data.id_producto;
+  await api.put(productPath).set('Authorization', adminToken).send({...fields,nombre:'Editado'}).expect(200);
+  await api.delete(productPath).set('Authorization', adminToken).expect(204);
   const {body: schema} = await api.get(prefix + '/admin/esquema').set('Authorization', adminToken).expect(200);
   assert.equal(schema.data.length, 68);
   for (const table of schema.data) {

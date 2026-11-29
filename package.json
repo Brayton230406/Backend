@@ -15,24 +15,32 @@
     "db:demo": "node --env-file-if-exists=.env server/scripts/seed-demo-inventory.js",
     "admin:create": "node --env-file-if-exists=.env server/scripts/create-admin.js",
     "test": "node --test server/tests/*.test.js",
-    "db:load-test": "node --env-file-if-exists=.env server/scripts/generate-load-products.js"
+    "db:load-test": "node --env-file-if-exists=.env server/scripts/generate-load-products.js",
+    "db:migrate": "prisma migrate deploy",
+    "db:seed": "prisma db seed",
+    "postinstall": "prisma generate"
   },
   "dependencies": {
+    "@prisma/client": "^6.19.3",
+    "bcryptjs": "^3.0.3",
     "cors": "^2.8.5",
     "express": "^5.1.0",
     "express-rate-limit": "^8.0.0",
     "helmet": "^8.1.0",
     "jose": "^6.2.17",
     "pg": "^8.16.0",
-    "sequelize": "^6.37.8",
+    "prisma": "^6.19.3",
     "vue": "^3.5.0"
   },
   "devDependencies": {
     "supertest": "^7.1.0"
   },
   "overrides": {
-    "sequelize": {
-      "uuid": "11.1.1"
-    }
+    "deepmerge-ts": "8.0.2",
+    "effect": "^3.22.1"
+  },
+  "prisma": {
+    "schema": "server/prisma/schema.prisma",
+    "seed": "node server/prisma/seed.js"
   }
 }

@@ -16,3 +16,7 @@ export async function list(req,res) {
 }
 export async function categories(req,res) { ok(res,await model.categories()); }
 export async function get(req,res) { const row = await model.get(id(req.params.id)); if (!row) throw new HttpError(404,'Producto no encontrado.'); ok(res,row); }
+
+export async function create(req, res) { ok(res, await model.create(req.body), 201); }
+export async function replace(req, res) { ok(res, await model.replace(id(req.params.id), req.body)); }
+export async function remove(req, res) { await model.remove(id(req.params.id)); res.sendStatus(204); }

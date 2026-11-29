@@ -35,7 +35,7 @@ test('flujo MVC real con PostgreSQL: permisos, CRUD, checkout atómico y cancela
  const location=await create('ubicacion',{id_almacen:warehouse.id_almacen,codigo:'A1'});
  const pa=await create('producto_almacen',{id_producto:product.id_producto,id_almacen:warehouse.id_almacen});
  const stock=await create('existencia',{id_producto_almacen:pa.id_producto_almacen,id_ubicacion:location.id_ubicacion,cantidad:3});
- const catalog=await api.get('/api/v1/productos');assert.equal(catalog.status,200);assert.ok(catalog.body.data.some(p=>p.id===product.id_producto));
+ const catalog=await api.get('/api/v1/productos').query({q:product.sku});assert.equal(catalog.status,200);assert.ok(catalog.body.data.some(p=>p.id===product.id_producto));
  const cartItems=[{id_producto:product.id_producto,cantidad:2}];
  assert.equal((await auth(api.put('/api/v1/carrito')).send({items:cartItems})).status,200);
  assert.equal((await auth(api.get('/api/v1/carrito'))).body.data.length,1);

@@ -1,7 +1,7 @@
 import { authenticate } from '../models/auth.model.js';
 import { HttpError } from '../lib/http.js';
 export async function requireAuth(req, res, next) {
-  req.token = req.get('authorization')?.replace(/^Bearer /, '');
+  req.token = /^Bearer (\S+)$/i.exec(req.get('authorization') || '')?.[1];
   req.user = await authenticate(req.token); next();
 }
 export function requireRole(...roles) {
