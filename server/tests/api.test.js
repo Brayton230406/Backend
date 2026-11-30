@@ -79,7 +79,7 @@ test('PostgreSQL: cuenta, carrito, pedido, inventario y administración', {
   const {body: before} = await api.get(prefix + '/pedidos/mis-pedidos').set('Authorization', token).expect(200);
   assert.deepEqual(before.data, []);
   const {body: order} = await api.post(prefix + '/pedidos').set('Authorization', token).send({
-    items, desde_carrito:true, modalidad_entrega:'delivery', direccion:'Dirección de prueba', ciudad:'Quito',
+    items, desde_carrito:true, modalidad_entrega:'retiro',
   }).expect(201);
   await api.post(prefix + '/pedidos').set('Authorization', token).send({
     items, desde_carrito:true, modalidad_entrega:'retiro',

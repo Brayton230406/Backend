@@ -5,7 +5,7 @@ import { app } from '../app.js';
 import { pool } from '../config/db.js';
 const enabled=process.env.TEST_DATABASE==='true';
 after(async()=>{await pool.end();});
-test('flujo MVC real con PostgreSQL: permisos, CRUD, checkout atómico y cancelación',{skip:!enabled},async()=>{
+test('flujo MVC real con PostgreSQL: permisos, CRUD, checkout atómico y cancelación',{skip:!enabled},async(t)=>{
  // Solo ejecutar contra una base temporal explícitamente elegida por el operador.
  const api=request(app), stamp=Date.now().toString();
  const credentials={nombre_usuario:'cliente_'+stamp,nombre:'Cliente Prueba',correo:`cliente${stamp}@example.test`,password:'ClavePrueba-12345',mayor_edad:true,acepta_terminos:true};
@@ -74,7 +74,17 @@ test('flujo MVC real con PostgreSQL: permisos, CRUD, checkout atómico y cancela
  await operation('recibir',{id_compra:purchase.id_compra,id_ubicacion:location.id_ubicacion,items:[{id_detalle_compra:purchaseLine.id_detalle_compra,cantidad:5}]});
  assert.equal((await pool.query('SELECT cantidad FROM existencia WHERE id_existencia=$1',[stock.id_existencia])).rows[0].cantidad,'7.000');
  assert.equal((await pool.query('SELECT estado FROM compra WHERE id_compra=$1',[purchase.id_compra])).rows[0].estado,'recibida');
- const homeOrder=await auth(api.post('/api/v1/pedidos')).send({modalidad_entrega:'delivery',direccion:'Calle Prueba 123',ciudad:'Quito',items:[{id_producto:product.id_producto,cantidad:1}]});assert.equal(homeOrder.status,201);
+ process.env.PAYPHONE_TOKEN='test-only';
+ process.env.PAYPHONE_STORE_ID='test-store';
+ t.mock.method(globalThis,'fetch',async (url,options)=>{
+   assert.equal(url,'https://pay.payphonetodoesposible.com/api/Links');
+   const charge=JSON.parse(options.body);
+   assert.equal(charge.amount,1738);
+   assert.equal(charge.tax,188);
+   assert.equal(charge.service,300);
+   return new Response(JSON.stringify('https://example.test/payment'));
+ });
+ const homeOrder=await auth(api.post('/api/v1/pedidos')).send({modalidad_entrega:'delivery',metodo_pago:'tarjeta',facturacion:{nombre:'Cliente QA',documento:'QA12345',direccion:'Quito',email:'qa@example.test'},direccion:'Calle Prueba 123',ciudad:'Quito',items:[{id_producto:product.id_producto,cantidad:1}]});assert.equal(homeOrder.status,201);
  const zone=await create('zona_delivery',{nombre:'Zona '+stamp,cobertura:'Centro'});
  const tariff=await create('tarifa_delivery',{id_zona_delivery:zone.id_zona_delivery,importe:'2.50',vigente_desde:'2020-01-01T00:00:00Z'});
  const driver=await create('repartidor',{id_transportista:carrier.id_transportista,nombre:'Repartidor prueba',telefono:'0991234567'});
