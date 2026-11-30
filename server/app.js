@@ -20,6 +20,7 @@ app.use('/api', (req,res,next) => {
 app.use(express.json({limit:'128kb'}));
 app.use('/api',rateLimit({windowMs:60000,limit:300,standardHeaders:'draft-8',legacyHeaders:false,message:{status:'error',error:{message:'Demasiadas solicitudes.'}}}));
 app.use('/api',(req,res,next)=>{res.set('Cache-Control','no-store');next();});
+app.get('/', (_req, res) => res.redirect(302, '/api/v1'));
 app.use('/api/v1',api);
 app.use('/api',api);
 app.use('/api',(req,res)=>{throw new HttpError(404,'Ruta de API no encontrada.');});

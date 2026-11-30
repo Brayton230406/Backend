@@ -15,6 +15,7 @@ test('sirve la tienda y la vista Vue y protege rutas privadas', async () => {
   await api.options('/api/productos').set('Origin',origin).set('Access-Control-Request-Method','GET').expect('Access-Control-Allow-Origin',origin);
   const unrelated = await api.get('/api/v1').set('Origin','https://example.test');
   assert.equal(unrelated.headers['access-control-allow-origin'], undefined);
+  await api.get('/').expect(302).expect('Location', '/api/v1');
   const root = await api.get('/api/v1').expect(200);
   assert.equal(root.body.data.version, 'v1');
   assert.equal(root.body.data.rutas.productos, '/api/v1/productos');
