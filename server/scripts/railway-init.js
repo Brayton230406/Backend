@@ -25,6 +25,9 @@ try {
       'admin_michoks', 'admin@michoks.local', 'Administración', 'MICHOKS',
     ], process.env.INITIAL_ADMIN_PASSWORD + '\n');
   }
+  if (process.env.INITIAL_DEMO_INVENTORY === 'true') {
+    await run('server/scripts/seed-admin-demo.js');
+  }
   console.log('Preparación de la base completada.');
 } catch (error) {
   console.error(error.message);
