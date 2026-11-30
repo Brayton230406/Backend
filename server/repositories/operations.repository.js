@@ -13,7 +13,9 @@ async function movementType(db,name,sign){
  return row.id_tipo_movimiento;
 }
 export async function invoice(input){
- return transaction(async db=>{
+ return transaction(db=>invoiceInTransaction(db,input));
+}
+export async function invoiceInTransaction(db,input){
   const order=await orderLock(db,input.id_pedido);
   if((await db.query('SELECT 1 FROM factura WHERE id_pedido=$1',[input.id_pedido])).rowCount)fail('El pedido ya tiene factura.');
   if((await db.query('SELECT 1 FROM pedido_cupon WHERE id_pedido=$1',[input.id_pedido])).rowCount)fail('Este pedido tiene descuentos: completa su facturación con el desglose correspondiente en administración.');
@@ -33,7 +35,6 @@ export async function invoice(input){
    await db.query(`UPDATE detalle_factura d SET impuesto=t.importe,total_linea=d.base_imponible+t.importe FROM (SELECT COALESCE(sum(importe),0) AS importe FROM detalle_factura_impuesto WHERE id_detalle_factura=$1) t WHERE d.id_detalle_factura=$1`,[detail.id_detalle_factura]);
   }
   return (await db.query(`UPDATE factura f SET subtotal=t.base,impuesto=t.impuesto,total=t.total FROM (SELECT sum(base_imponible) AS base,sum(impuesto) AS impuesto,sum(total_linea) AS total FROM detalle_factura WHERE id_factura=$1) t WHERE f.id_factura=$1 RETURNING f.*`,[bill.id_factura])).rows[0];
- });
 }
 export async function payment(input){
  return transaction(async db=>{

@@ -8,6 +8,14 @@ export async function create(req,res) {
   if (!['retiro','delivery','coordinar'].includes(b.modalidad_entrega)) throw new HttpError(422,'Modalidad de entrega inválida.');
   const input={items:items(b.items),desde_carrito:b.desde_carrito === true,modalidad_entrega:b.modalidad_entrega,observacion:b.observacion ? text(b.observacion,'Observación',1000) : null};
   if (b.modalidad_entrega==='delivery') { input.direccion=text(b.direccion,'Dirección',300); input.ciudad=text(b.ciudad,'Ciudad',100); }
+  if (b.facturacion || b.modalidad_entrega==='delivery' || b.metodo_pago) {
+    const f=b.facturacion || {};
+    input.billing={name:text(f.nombre,'Nombre fiscal'),address:text(f.direccion,'Dirección fiscal',300),email:text(f.email,'Correo',254),document:text(f.documento,'Documento',30)};
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(input.billing.email) || !/^[A-Za-z0-9-]{5,30}$/.test(input.billing.document)) throw new HttpError(422,'Revisa el correo y el documento de facturación.');
+    input.method=b.metodo_pago;
+    if (!['efectivo','tarjeta'].includes(input.method) || (b.modalidad_entrega==='delivery' && input.method!=='tarjeta')) throw new HttpError(422,'Selecciona un medio de pago válido.');
+    if(b.modalidad_entrega==='retiro') input.branch=id(b.sucursal);
+  }
   ok(res,await orders.create(customer,input),201);
 }
 export async function list(req,res) { ok(res,await orders.list(req.user.id_cliente)); }
@@ -30,3 +38,5 @@ export async function listAll(req, res) {
   const {rows,total} = await orders.listAll(limit,offset);
   ok(res, rows, 200, {total,limit,offset});
 }
+
+export async function branches(req,res){ok(res,await orders.branches());}

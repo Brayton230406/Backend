@@ -2,6 +2,7 @@ import { Router } from 'express';
 import * as orders from '../controllers/order.controller.js';
 import { requireAuth, requireRole } from '../middleware/auth.js';
 const api = Router();
+api.get('/sucursales',requireAuth,requireRole('cliente'),orders.branches);
 api.get('/carrito',requireAuth,requireRole('cliente'),orders.getCart);
 api.put('/carrito',requireAuth,requireRole('cliente'),orders.putCart);
 api.get('/pedidos/mis-pedidos', requireAuth, requireRole('cliente', 'administrador'), orders.list);

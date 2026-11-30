@@ -1,6 +1,11 @@
 import { pool, transaction } from '../config/db.js';
 import { lockCustomer, checkSnapshot } from './cart.repository.js';
 import { HttpError } from '../lib/http.js';
+import { invoiceInTransaction } from './operations.repository.js';
+import { paymentLink } from '../lib/payphone.js';
+export async function branches() {
+  return (await pool.query('SELECT id_almacen,nombre,direccion FROM almacen ORDER BY nombre')).rows;
+}
 export async function create(customer, input) {
   return transaction(async db => {
     // Serializa checkout y sincronización del carrito del mismo cliente.
@@ -32,6 +37,26 @@ export async function create(customer, input) {
         if(Number(pending)===0)break;
       }
       if (pending>0) throw new HttpError(409,`Stock insuficiente para ${product.nombre}.`);
+    }
+    if(input.billing){
+      let destination='A domicilio';
+      if(input.branch){
+        const {rows:[branch]}=await db.query('SELECT nombre,direccion FROM almacen WHERE id_almacen=$1',[input.branch]);
+        if(!branch) throw new HttpError(422,'Sucursal inexistente.');
+        destination='Retiro en '+branch.nombre+' · '+branch.direccion;
+      }
+      const {name,address,email,document}=input.billing;
+      const {rows:[billing]}=await db.query(`INSERT INTO datos_facturacion(id_cliente,tipo_identificacion,identificacion,razon_social,direccion_fiscal,email)
+        VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(id_cliente,tipo_identificacion,identificacion) DO UPDATE SET razon_social=EXCLUDED.razon_social,direccion_fiscal=EXCLUDED.direccion_fiscal,email=EXCLUDED.email RETURNING id_datos_facturacion`,
+        [customer,/^\d{13}$/.test(document)?'RUC':/^\d{10}$/.test(document)?'Cedula':'Documento',document,name,address,email]);
+      const {rows:[tax]}=await db.query(`INSERT INTO impuesto(nombre,tasa,vigente_desde) VALUES('IVA tienda 15%',0.15,DATE '2026-01-01')
+        ON CONFLICT(nombre,vigente_desde) DO UPDATE SET tasa=EXCLUDED.tasa RETURNING id_impuesto`);
+      const bill=await invoiceInTransaction(db,{id_pedido:order.id_pedido,id_datos_facturacion:billing.id_datos_facturacion,numero:'WEB-'+order.id_pedido,impuestos:[tax.id_impuesto]});
+      const shipping=input.modalidad_entrega==='delivery'?300:0;
+      order.total=(Math.round(Number(bill.total)*100)+shipping)/100;
+      if(input.method==='tarjeta') order.pago_url=await paymentLink(order.id_pedido,bill,shipping);
+      await db.query('INSERT INTO historial_pedido(id_pedido,id_estado_pedido,observacion) VALUES($1,$2,$3)',[order.id_pedido,order.id_estado_pedido,
+        destination+' · '+input.method+' · Entrega USD '+(shipping/100).toFixed(2)+' · Total USD '+order.total.toFixed(2)+' · Pago pendiente']);
     }
     await db.query('INSERT INTO historial_pedido(id_pedido,id_estado_pedido,observacion) VALUES($1,$2,$3)',[order.id_pedido,order.id_estado_pedido,'Pedido registrado desde la tienda']);
     await db.query("UPDATE carrito SET estado='convertido' WHERE id_cliente=$1 AND estado='activo'",[customer]);
