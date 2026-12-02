@@ -78,6 +78,8 @@ test('flujo MVC real con PostgreSQL: permisos, CRUD, checkout atómico y cancela
  const url='/api/v1/pedidos/'+homeOrder.body.data.id_pedido+'/pago-simulado';
  const first=await auth(api.post(url));assert.equal(first.status,200);assert.equal(first.body.data.importe,'17.38');
  assert.equal((await auth(api.post(url))).body.data.id_pago,first.body.data.id_pago);
+ const ownOrders=await auth(api.get('/api/v1/pedidos/mis-pedidos'));
+ assert.equal(ownOrders.body.data.find(p=>p.id_pedido===homeOrder.body.data.id_pedido).estado,'Pagado');
  const zone=await create('zona_delivery',{nombre:'Zona '+stamp,cobertura:'Centro'});
  const tariff=await create('tarifa_delivery',{id_zona_delivery:zone.id_zona_delivery,importe:'2.50',vigente_desde:'2020-01-01T00:00:00Z'});
  const driver=await create('repartidor',{id_transportista:carrier.id_transportista,nombre:'Repartidor prueba',telefono:'0991234567'});

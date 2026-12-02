@@ -93,6 +93,20 @@ export async function cancel(customer,id) {
   });
 }
 
+export async function updatePaidOrders(db, orderId = null) {
+  const {rows:[paid]} = await db.query(`INSERT INTO estado_pedido(nombre) VALUES('Pagado')
+    ON CONFLICT(nombre) DO UPDATE SET nombre=EXCLUDED.nombre RETURNING id_estado_pedido`);
+  await db.query(`WITH updated AS (
+    UPDATE pedido p SET id_estado_pedido=$1 FROM estado_pedido previous
+    WHERE previous.id_estado_pedido=p.id_estado_pedido AND previous.nombre='Pendiente'
+      AND ($2::bigint IS NULL OR p.id_pedido=$2)
+      AND EXISTS (SELECT 1 FROM pago g JOIN estado_pago e USING(id_estado_pago)
+        WHERE g.id_pedido=p.id_pedido AND e.nombre='Simulado' AND g.referencia_externa='SIM-'||p.id_pedido)
+    RETURNING p.id_pedido
+  ) INSERT INTO historial_pedido(id_pedido,id_estado_pedido,observacion)
+    SELECT id_pedido,$1,'Pago simulado registrado' FROM updated`,[paid.id_estado_pedido, orderId]);
+}
+
 export function simulatePayment(customer,id){
   return transaction(async db=>{
     const {rows:[order]}=await db.query(`SELECT p.modalidad_entrega,s.es_anulado FROM pedido p JOIN estado_pedido s USING(id_estado_pedido)
@@ -107,7 +121,9 @@ export function simulatePayment(customer,id){
     if((await db.query('SELECT 1 FROM pago WHERE id_pedido=$1',[id])).rowCount) throw new HttpError(409,'El pedido ya tiene un pago registrado.');
     const {rows:[method]}=await db.query("INSERT INTO metodo_pago(nombre) VALUES('Simulación') ON CONFLICT(nombre) DO UPDATE SET nombre=EXCLUDED.nombre RETURNING id_metodo_pago");
     const {rows:[state]}=await db.query("INSERT INTO estado_pago(nombre,es_confirmado) VALUES('Simulado',false) ON CONFLICT(nombre) DO UPDATE SET nombre=EXCLUDED.nombre RETURNING id_estado_pago");
-    return (await db.query(`INSERT INTO pago(id_pedido,id_metodo_pago,id_estado_pago,importe,referencia_externa) VALUES($1,$2,$3,$4::numeric+$5::numeric,$6) RETURNING *`,
+    const payment = (await db.query(`INSERT INTO pago(id_pedido,id_metodo_pago,id_estado_pago,importe,referencia_externa) VALUES($1,$2,$3,$4::numeric+$5::numeric,$6) RETURNING *`,
       [id,method.id_metodo_pago,state.id_estado_pago,bill.total,order.modalidad_entrega==='delivery'?3:0,reference])).rows[0];
+    await updatePaidOrders(db,id);
+    return payment;
   });
 }
