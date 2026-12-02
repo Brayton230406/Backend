@@ -8,7 +8,7 @@ api.put('/carrito',requireAuth,requireRole('cliente'),orders.putCart);
 api.get('/pedidos/mis-pedidos', requireAuth, requireRole('cliente', 'administrador'), orders.list);
 api.get('/pedidos', requireAuth, requireRole('administrador'), orders.listAll);
 api.post('/pedidos',requireAuth,requireRole('cliente','administrador'),orders.create);
-api.get('/pedidos/:id',requireAuth,requireRole('cliente'),orders.detail);
+api.get('/pedidos/:id',requireAuth,requireRole('cliente','administrador'),orders.detail);
 api.post('/pedidos/:id/cancelacion',requireAuth,requireRole('cliente'),orders.cancel);
 api.post('/pedidos/:id/pago-simulado',requireAuth,requireRole('cliente'),orders.simulatePayment);
 export default api;

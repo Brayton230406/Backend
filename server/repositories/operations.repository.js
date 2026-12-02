@@ -95,7 +95,7 @@ export async function dispatch(input){
   const type=await movementType(db,'Salida por venta',-1);
   for(const line of lines){
    await db.query('SELECT id_producto FROM producto WHERE id_producto=$1 FOR UPDATE',[line.id_producto]);
-   const {rows:reservations}=await db.query(`SELECT r.* FROM reserva_inventario r JOIN existencia e USING(id_existencia) WHERE id_detalle_pedido=$1 AND r.activa AND (r.vence_en IS NULL OR r.vence_en>now()) ORDER BY e.id_existencia FOR UPDATE OF e,r`,[line.id_detalle_pedido]);
+   const {rows:reservations}=await db.query(`SELECT r.* FROM reserva_inventario r JOIN existencia e USING(id_existencia) LEFT JOIN lote l USING(id_lote) WHERE (l.fecha_caducidad IS NULL OR l.fecha_caducidad>=CURRENT_DATE) AND id_detalle_pedido=$1 AND r.activa AND (r.vence_en IS NULL OR r.vence_en>now()) ORDER BY e.id_existencia FOR UPDATE OF e,r`,[line.id_detalle_pedido]);
    if(!(await db.query('SELECT COALESCE(sum(cantidad),0)=$1::numeric AS valid FROM reserva_inventario WHERE id_reserva_inventario=ANY($2::bigint[])',[line.cantidad,reservations.map(r=>r.id_reserva_inventario)])).rows[0].valid)fail('Reservas insuficientes para completar el despacho.');
    for(const r of reservations){
     const automatic = await movementUpdatesStock(db);

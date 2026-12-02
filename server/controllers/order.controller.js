@@ -19,7 +19,7 @@ export async function create(req,res) {
   ok(res,await orders.create(customer,input),201);
 }
 export async function list(req,res) { ok(res,await orders.list(req.user.id_cliente)); }
-export async function detail(req,res) { ok(res,await orders.detail(req.user.id_cliente,id(req.params.id))); }
+export async function detail(req,res) { ok(res,await orders.detail(req.user.id_cliente,id(req.params.id),req.user.roles.includes('administrador'))); }
 export async function cancel(req,res) { ok(res,await orders.cancel(req.user.id_cliente,id(req.params.id))); }
 export async function getCart(req,res) { ok(res,await cart.get(req.user.id_cliente)); }
 function cartItems(value) {

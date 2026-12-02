@@ -25,7 +25,9 @@ export async function create(customer, input) {
       const {rows:[line]}=await db.query('INSERT INTO detalle_pedido(id_pedido,id_producto,cantidad,precio_unitario) VALUES($1,$2,$3,$4) RETURNING id_detalle_pedido',[order.id_pedido,item.id_producto,item.cantidad,product.precio_base]);
       // Bloqueo de existencias evita sobreventa entre clientes concurrentes.
       const {rows:stock}=await db.query(`SELECT e.* FROM existencia e JOIN producto_almacen pa USING(id_producto_almacen) LEFT JOIN lote l USING(id_lote)
-        WHERE pa.id_producto=$1 AND (l.fecha_caducidad IS NULL OR l.fecha_caducidad>=CURRENT_DATE) ORDER BY e.id_existencia FOR UPDATE OF e`,[item.id_producto]);
+        WHERE pa.id_producto=$1 AND (l.fecha_caducidad IS NULL OR l.fecha_caducidad>=CURRENT_DATE) ORDER BY l.fecha_caducidad NULLS LAST,
+        (SELECT min(m.fecha) FROM movimiento_inventario m JOIN tipo_movimiento t USING(id_tipo_movimiento)
+          WHERE m.id_existencia=e.id_existencia AND t.signo=1) NULLS LAST,e.id_existencia FOR UPDATE OF e`,[item.id_producto]);
       let pending=String(item.cantidad);
       for (const entry of stock) {
         const {rows:[allocation]}=await db.query(`SELECT LEAST($1::numeric,GREATEST($2::numeric-COALESCE(sum(cantidad),0),0)) AS take
@@ -70,9 +72,12 @@ export async function list(customer) {
     (SELECT COALESCE(sum(round(d.cantidad*d.precio_unitario,2)),0)::text FROM detalle_pedido d WHERE d.id_pedido=p.id_pedido) AS subtotal
     FROM pedido p JOIN estado_pedido s USING(id_estado_pedido) WHERE p.id_cliente=$1 ORDER BY p.id_pedido DESC`,[customer])).rows;
 }
-export async function detail(customer,id) {
-  const {rows:[order]}=await pool.query('SELECT * FROM pedido WHERE id_pedido=$1 AND id_cliente=$2',[id,customer]);
+export async function detail(customer,id,admin=false) {
+  const {rows:[order]}=await pool.query('SELECT * FROM pedido WHERE id_pedido=$1 AND (id_cliente=$2 OR $3::boolean)',[id,customer,admin]);
   if (!order) throw new HttpError(404,'Pedido no encontrado.');
+  order.factura=(await pool.query(`SELECT f.*,e.nombre AS estado FROM factura f JOIN estado_factura e USING(id_estado_factura)
+    WHERE f.id_pedido=$1 ORDER BY f.id_factura DESC LIMIT 1`,[id])).rows[0];
+  if(order.factura) order.factura.lineas=(await pool.query('SELECT descripcion,cantidad,precio_unitario,total_linea,id_detalle_factura FROM detalle_factura WHERE id_factura=$1 ORDER BY id_detalle_factura',[order.factura.id_factura])).rows;
   order.detalles=(await pool.query('SELECT d.*,p.nombre FROM detalle_pedido d JOIN producto p USING(id_producto) WHERE id_pedido=$1',[id])).rows;
   order.historial=(await pool.query('SELECT h.*,e.nombre AS estado FROM historial_pedido h JOIN estado_pedido e USING(id_estado_pedido) WHERE id_pedido=$1 ORDER BY fecha',[id])).rows;
   return order;
