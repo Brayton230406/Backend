@@ -74,17 +74,10 @@ test('flujo MVC real con PostgreSQL: permisos, CRUD, checkout atómico y cancela
  await operation('recibir',{id_compra:purchase.id_compra,id_ubicacion:location.id_ubicacion,items:[{id_detalle_compra:purchaseLine.id_detalle_compra,cantidad:5}]});
  assert.equal((await pool.query('SELECT cantidad FROM existencia WHERE id_existencia=$1',[stock.id_existencia])).rows[0].cantidad,'7.000');
  assert.equal((await pool.query('SELECT estado FROM compra WHERE id_compra=$1',[purchase.id_compra])).rows[0].estado,'recibida');
- process.env.PAYPHONE_TOKEN='test-only';
- process.env.PAYPHONE_STORE_ID='test-store';
- t.mock.method(globalThis,'fetch',async (url,options)=>{
-   assert.equal(url,'https://pay.payphonetodoesposible.com/api/Links');
-   const charge=JSON.parse(options.body);
-   assert.equal(charge.amount,1738);
-   assert.equal(charge.tax,188);
-   assert.equal(charge.service,300);
-   return new Response(JSON.stringify('https://example.test/payment'));
- });
  const homeOrder=await auth(api.post('/api/v1/pedidos')).send({modalidad_entrega:'delivery',metodo_pago:'tarjeta',facturacion:{nombre:'Cliente QA',documento:'QA12345',direccion:'Quito',email:'qa@example.test'},direccion:'Calle Prueba 123',ciudad:'Quito',items:[{id_producto:product.id_producto,cantidad:1}]});assert.equal(homeOrder.status,201);
+ const url='/api/v1/pedidos/'+homeOrder.body.data.id_pedido+'/pago-simulado';
+ const first=await auth(api.post(url));assert.equal(first.status,200);assert.equal(first.body.data.importe,'17.38');
+ assert.equal((await auth(api.post(url))).body.data.id_pago,first.body.data.id_pago);
  const zone=await create('zona_delivery',{nombre:'Zona '+stamp,cobertura:'Centro'});
  const tariff=await create('tarifa_delivery',{id_zona_delivery:zone.id_zona_delivery,importe:'2.50',vigente_desde:'2020-01-01T00:00:00Z'});
  const driver=await create('repartidor',{id_transportista:carrier.id_transportista,nombre:'Repartidor prueba',telefono:'0991234567'});

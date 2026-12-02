@@ -8,3 +8,5 @@ export const cancel = repository.cancel;
 export const listAll = (limit, offset) => repositoryFactory('admin').list('pedido', limit, offset);
 
 export const branches = repository.branches;
+
+export const simulatePayment=repository.simulatePayment;

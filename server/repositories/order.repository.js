@@ -2,7 +2,7 @@ import { pool, transaction } from '../config/db.js';
 import { lockCustomer, checkSnapshot } from './cart.repository.js';
 import { HttpError } from '../lib/http.js';
 import { invoiceInTransaction } from './operations.repository.js';
-import { paymentLink } from '../lib/payphone.js';
+
 export async function branches() {
   return (await pool.query('SELECT id_almacen,nombre,direccion FROM almacen ORDER BY nombre')).rows;
 }
@@ -54,7 +54,7 @@ export async function create(customer, input) {
       const bill=await invoiceInTransaction(db,{id_pedido:order.id_pedido,id_datos_facturacion:billing.id_datos_facturacion,numero:'WEB-'+order.id_pedido,impuestos:[tax.id_impuesto]});
       const shipping=input.modalidad_entrega==='delivery'?300:0;
       order.total=(Math.round(Number(bill.total)*100)+shipping)/100;
-      if(input.method==='tarjeta') order.pago_url=await paymentLink(order.id_pedido,bill,shipping);
+
       await db.query('INSERT INTO historial_pedido(id_pedido,id_estado_pedido,observacion) VALUES($1,$2,$3)',[order.id_pedido,order.id_estado_pedido,
         destination+' · '+input.method+' · Entrega USD '+(shipping/100).toFixed(2)+' · Total USD '+order.total.toFixed(2)+' · Pago pendiente']);
     }
@@ -65,6 +65,8 @@ export async function create(customer, input) {
 }
 export async function list(customer) {
   return (await pool.query(`SELECT p.*,s.nombre AS estado,
+    EXISTS(SELECT 1 FROM pago WHERE id_pedido=p.id_pedido AND referencia_externa='SIM-'||p.id_pedido) AS pago_simulado,
+    EXISTS(SELECT 1 FROM factura WHERE id_pedido=p.id_pedido) AS facturado,
     (SELECT COALESCE(sum(round(d.cantidad*d.precio_unitario,2)),0)::text FROM detalle_pedido d WHERE d.id_pedido=p.id_pedido) AS subtotal
     FROM pedido p JOIN estado_pedido s USING(id_estado_pedido) WHERE p.id_cliente=$1 ORDER BY p.id_pedido DESC`,[customer])).rows;
 }
@@ -88,5 +90,24 @@ export async function cancel(customer,id) {
     await db.query('UPDATE reserva_inventario SET activa=false WHERE id_detalle_pedido IN(SELECT id_detalle_pedido FROM detalle_pedido WHERE id_pedido=$1)',[id]);
     await db.query("INSERT INTO historial_pedido(id_pedido,id_estado_pedido,observacion) VALUES($1,$2,'Cancelado por el cliente')",[id,state.id_estado_pedido]);
     return {id_pedido:id};
+  });
+}
+
+export function simulatePayment(customer,id){
+  return transaction(async db=>{
+    const {rows:[order]}=await db.query(`SELECT p.modalidad_entrega,s.es_anulado FROM pedido p JOIN estado_pedido s USING(id_estado_pedido)
+      WHERE p.id_cliente=$1 AND p.id_pedido=$2 FOR UPDATE OF p`,[customer,id]);
+    if(!order) throw new HttpError(404,'Pedido no encontrado.');
+    if(order.es_anulado) throw new HttpError(409,'El pedido está anulado.');
+    const reference='SIM-'+id;
+    const existing=await db.query('SELECT * FROM pago WHERE referencia_externa=$1 AND id_pedido=$2',[reference,id]);
+    if(existing.rowCount) return existing.rows[0];
+    const {rows:[bill]}=await db.query('SELECT f.total FROM factura f JOIN estado_factura e USING(id_estado_factura) WHERE id_pedido=$1 AND NOT e.es_anulado',[id]);
+    if(!bill) throw new HttpError(409,'El pedido necesita una factura vigente.');
+    if((await db.query('SELECT 1 FROM pago WHERE id_pedido=$1',[id])).rowCount) throw new HttpError(409,'El pedido ya tiene un pago registrado.');
+    const {rows:[method]}=await db.query("INSERT INTO metodo_pago(nombre) VALUES('Simulación') ON CONFLICT(nombre) DO UPDATE SET nombre=EXCLUDED.nombre RETURNING id_metodo_pago");
+    const {rows:[state]}=await db.query("INSERT INTO estado_pago(nombre,es_confirmado) VALUES('Simulado',false) ON CONFLICT(nombre) DO UPDATE SET nombre=EXCLUDED.nombre RETURNING id_estado_pago");
+    return (await db.query(`INSERT INTO pago(id_pedido,id_metodo_pago,id_estado_pago,importe,referencia_externa) VALUES($1,$2,$3,$4::numeric+$5::numeric,$6) RETURNING *`,
+      [id,method.id_metodo_pago,state.id_estado_pago,bill.total,order.modalidad_entrega==='delivery'?3:0,reference])).rows[0];
   });
 }

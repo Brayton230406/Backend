@@ -10,4 +10,5 @@ api.get('/pedidos', requireAuth, requireRole('administrador'), orders.listAll);
 api.post('/pedidos',requireAuth,requireRole('cliente','administrador'),orders.create);
 api.get('/pedidos/:id',requireAuth,requireRole('cliente'),orders.detail);
 api.post('/pedidos/:id/cancelacion',requireAuth,requireRole('cliente'),orders.cancel);
+api.post('/pedidos/:id/pago-simulado',requireAuth,requireRole('cliente'),orders.simulatePayment);
 export default api;
