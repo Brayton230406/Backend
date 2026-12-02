@@ -639,6 +639,8 @@ model presentacion {
 
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
 model producto {
+  ingredientes       String?
+  rotacion           String @default("FEFO") @db.VarChar(4)
   id_producto        BigInt               @id(map: "pk_producto") @default(autoincrement())
   id_marca           BigInt
   id_presentacion    BigInt

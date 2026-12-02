@@ -1,0 +1,3 @@
+ALTER TABLE michoks.producto
+ ADD COLUMN IF NOT EXISTS ingredientes TEXT,
+ ADD COLUMN IF NOT EXISTS rotacion VARCHAR(4) NOT NULL DEFAULT 'FEFO' CHECK (rotacion IN ('FIFO','FEFO'));

@@ -774,6 +774,20 @@
         "required": true,
         "generated": false,
         "default": true
+      },
+      {
+        "name": "ingredientes",
+        "type": "TEXT",
+        "required": false,
+        "generated": false,
+        "default": false
+      },
+      {
+        "name": "rotacion",
+        "type": "VARCHAR(4)",
+        "required": false,
+        "generated": false,
+        "default": true
       }
     ],
     "primaryKey": [
