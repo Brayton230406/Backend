@@ -4,6 +4,7 @@ import * as admin from '../controllers/admin.controller.js';
 import { requireAuth, requireRole } from '../middleware/auth.js';
 const api = Router();
 api.use('/admin',requireAuth,requireRole('administrador'));
+api.get('/admin/kardex/:product',operations.kardex);
 api.post('/admin/operaciones/ubicacion',operations.createStockLocation);
 api.post('/admin/operaciones/conteo',operations.countStock);
 api.post('/admin/operaciones/facturar',operations.invoice);

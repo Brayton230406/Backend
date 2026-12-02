@@ -1,5 +1,5 @@
 import { movementUpdatesStock } from '../models/inventory.model.js';
-import { transaction } from '../config/db.js';
+import { pool, transaction } from '../config/db.js';
 import { HttpError } from '../lib/http.js';
 const fail=message=>{throw new HttpError(409,message);};
 async function orderLock(db,id){
@@ -52,6 +52,21 @@ export async function payment(input){
   return payment;
  });
 }
+async function stockAt(db, placement, location, product, lot) {
+  if(lot && !(await db.query('SELECT 1 FROM lote WHERE id_lote=$1 AND id_producto=$2 FOR SHARE',[lot,product])).rowCount)
+    fail('El lote debe pertenecer al producto.');
+  const conflict=lot ? '(id_producto_almacen,id_ubicacion,id_lote) WHERE id_lote IS NOT NULL' : '(id_producto_almacen,id_ubicacion) WHERE id_lote IS NULL';
+  return (await db.query(`INSERT INTO existencia(id_producto_almacen,id_ubicacion,id_lote,cantidad)
+    VALUES($1,$2,$3,0) ON CONFLICT ${conflict} DO UPDATE SET id_ubicacion=EXCLUDED.id_ubicacion RETURNING *`,[placement,location,lot || null])).rows[0];
+}
+export async function kardex(product,offset) {
+  return (await pool.query(`SELECT m.id_movimiento_inventario,m.fecha,m.referencia,m.cantidad*t.signo AS unidades,
+    t.nombre AS movimiento,l.codigo_lote,l.fecha_caducidad,u.codigo AS ubicacion
+    FROM movimiento_inventario m JOIN tipo_movimiento t USING(id_tipo_movimiento)
+    JOIN existencia e USING(id_existencia) JOIN producto_almacen pa USING(id_producto_almacen)
+    JOIN ubicacion u USING(id_ubicacion) LEFT JOIN lote l USING(id_lote)
+    WHERE pa.id_producto=$1 ORDER BY m.fecha DESC,m.id_movimiento_inventario DESC LIMIT 25 OFFSET $2`,[product,offset])).rows;
+}
 export async function receive(input){
  return transaction(async db=>{
   const {rows:[purchase]}=await db.query('SELECT * FROM compra WHERE id_compra=$1 FOR UPDATE',[input.id_compra]);
@@ -66,7 +81,7 @@ export async function receive(input){
    if(!(await db.query('SELECT $1::numeric <= $2::numeric AS valid',[item.cantidad,line.pendiente])).rows[0].valid)fail('La recepción supera la cantidad pendiente.');
    await db.query('SELECT id_producto FROM producto WHERE id_producto=$1 FOR UPDATE',[line.id_producto]);
    const {rows:[pa]}=await db.query('INSERT INTO producto_almacen(id_producto,id_almacen) VALUES($1,$2) ON CONFLICT(id_producto,id_almacen) DO UPDATE SET id_producto=EXCLUDED.id_producto RETURNING id_producto_almacen',[line.id_producto,location.id_almacen]);
-   const {rows:[stock]}=await db.query(`INSERT INTO existencia(id_producto_almacen,id_ubicacion,cantidad) VALUES($1,$2,0) ON CONFLICT(id_producto_almacen,id_ubicacion) WHERE id_lote IS NULL DO UPDATE SET id_ubicacion=EXCLUDED.id_ubicacion RETURNING id_existencia`,[pa.id_producto_almacen,location.id_ubicacion]);
+   const stock=await stockAt(db,pa.id_producto_almacen,location.id_ubicacion,line.id_producto,item.id_lote);
    if (!await movementUpdatesStock(db)) await db.query('UPDATE existencia SET cantidad=cantidad+$1::numeric WHERE id_existencia=$2',[item.cantidad,stock.id_existencia]);
    await db.query('INSERT INTO detalle_recepcion(id_recepcion_compra,id_detalle_compra,cantidad_recibida) VALUES($1,$2,$3)',[receipt.id_recepcion_compra,line.id_detalle_compra,item.cantidad]);
    await db.query('INSERT INTO movimiento_inventario(id_existencia,id_tipo_movimiento,cantidad,referencia) VALUES($1,$2,$3,$4)',[stock.id_existencia,type,item.cantidad,'Recepción #'+receipt.id_recepcion_compra]);
@@ -144,7 +159,7 @@ export async function delivered(input){
  });
 }
 
-export async function countStock({ id_producto, id_ubicacion, cantidad, referencia }) {
+export async function countStock({ id_producto, id_ubicacion, cantidad, referencia, id_lote, caducidad }) {
   return transaction(async db => {
     const product = await db.query('SELECT 1 FROM producto WHERE id_producto=$1 AND activo FOR UPDATE', [id_producto]);
     if (!product.rowCount) throw new HttpError(404, 'Producto activo no encontrado.');
@@ -153,18 +168,19 @@ export async function countStock({ id_producto, id_ubicacion, cantidad, referenc
     const { rows: [placement] } = await db.query(`INSERT INTO producto_almacen(id_producto,id_almacen)
       VALUES ($1,$2) ON CONFLICT(id_producto,id_almacen) DO UPDATE SET id_producto=EXCLUDED.id_producto
       RETURNING id_producto_almacen`, [id_producto, location.id_almacen]);
-    const { rows: [stock] } = await db.query(`INSERT INTO existencia(id_producto_almacen,id_ubicacion,cantidad)
-      VALUES ($1,$2,0) ON CONFLICT(id_producto_almacen,id_ubicacion) WHERE id_lote IS NULL
-      DO UPDATE SET id_ubicacion=EXCLUDED.id_ubicacion RETURNING id_existencia,cantidad`, [placement.id_producto_almacen, id_ubicacion]);
+    const stock=await stockAt(db,placement.id_producto_almacen,id_ubicacion,id_producto,id_lote);
+    if(caducidad && !(await db.query('SELECT 1 FROM lote WHERE id_lote=$1 AND fecha_caducidad<CURRENT_DATE',[id_lote])).rowCount)
+      fail('La baja requiere un lote con fecha de caducidad anterior a hoy.');
     const { rows: [adjustment] } = await db.query(`SELECT ($1::numeric-$2::numeric)::text AS diferencia,
       $1::numeric >= COALESCE(sum(cantidad),0) AS permite_reservas
       FROM reserva_inventario WHERE id_existencia=$3 AND activa AND (vence_en IS NULL OR vence_en>now())`,
     [cantidad, stock.cantidad, stock.id_existencia]);
     if (!adjustment.permite_reservas) fail('La cantidad contada es inferior a las unidades ya reservadas.');
     const difference = Number(adjustment.diferencia);
+    if(caducidad && difference>0) fail('La baja solo puede reducir existencias.');
     if (difference) {
       const sign = Math.sign(difference);
-      const type = await movementType(db, sign > 0 ? 'Ajuste de conteo: entrada' : 'Ajuste de conteo: salida', sign);
+      const type = await movementType(db, caducidad ? 'Salida por caducidad' : sign > 0 ? 'Ajuste de conteo: entrada' : 'Ajuste de conteo: salida', sign);
       if (!await movementUpdatesStock(db)) await db.query('UPDATE existencia SET cantidad=$1 WHERE id_existencia=$2', [cantidad, stock.id_existencia]);
       await db.query(`INSERT INTO movimiento_inventario(id_existencia,id_tipo_movimiento,cantidad,referencia)
         VALUES ($1,$2,abs($3::numeric),$4)`, [stock.id_existencia, type, adjustment.diferencia, referencia]);

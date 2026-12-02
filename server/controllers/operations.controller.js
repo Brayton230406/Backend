@@ -11,7 +11,7 @@ export async function invoice(req,res){
 export async function payment(req,res){const b=req.body;if(!/^\d{1,12}(\.\d{1,2})?$/.test(String(b.importe)))throw new HttpError(422,'El importe admite hasta dos decimales.');ok(res,await model.payment({id_factura:id(b.id_factura),id_metodo_pago:id(b.id_metodo_pago),importe:decimal(b.importe),referencia:optionalText(b.referencia,'Referencia',160)}),201);}
 export async function receive(req,res){
  const b=req.body;if(!Array.isArray(b.items)||!b.items.length||b.items.length>100)throw new HttpError(422,'La recepción requiere entre 1 y 100 detalles.');
- const seen=new Set();const items=b.items.map(r=>{const key=id(r.id_detalle_compra);if(seen.has(key))throw new HttpError(422,'Detalle repetido.');seen.add(key);return {id_detalle_compra:key,cantidad:decimal(r.cantidad)};}).sort((a,b)=>BigInt(a.id_detalle_compra)<BigInt(b.id_detalle_compra)?-1:1);
+ const seen=new Set();const items=b.items.map(r=>{const key=id(r.id_detalle_compra);if(seen.has(key))throw new HttpError(422,'Detalle repetido.');seen.add(key);return {id_detalle_compra:key,id_lote:optionalId(r.id_lote),cantidad:decimal(r.cantidad)};}).sort((a,b)=>BigInt(a.id_detalle_compra)<BigInt(b.id_detalle_compra)?-1:1);
  ok(res,await model.receive({id_compra:id(b.id_compra),id_ubicacion:id(b.id_ubicacion),referencia:optionalText(b.referencia,'Referencia',100),items}),201);
 }
 export async function dispatch(req,res){
@@ -28,6 +28,7 @@ export async function countStock(req,res) {
   ok(res, await model.countStock({
     id_producto: id(input.id_producto),
     id_ubicacion: id(input.id_ubicacion),
+    id_lote:optionalId(input.id_lote),caducidad:input.caducidad===true,
     cantidad,
     referencia: text(input.referencia, 'Motivo del conteo', 100),
   }));
@@ -40,4 +41,10 @@ export async function createStockLocation(req,res) {
     direccion: text(input.direccion, 'Dirección', 300),
     codigo: text(input.codigo, 'Código de ubicación', 40),
   }), 201);
+}
+
+export async function kardex(req,res){
+  const offset=Number(req.query.offset || 0);
+  if(!Number.isSafeInteger(offset)||offset<0)throw new HttpError(422,'Página inválida.');
+  ok(res,await model.kardex(id(req.params.product),offset));
 }

@@ -7,3 +7,5 @@ export const dispatch = repository.dispatch;
 export const delivered = repository.delivered;
 export const countStock = repository.countStock;
 export const createStockLocation = repository.createStockLocation;
+
+export const kardex=repository.kardex;

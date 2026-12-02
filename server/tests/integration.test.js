@@ -35,6 +35,16 @@ test('flujo MVC real con PostgreSQL: permisos, CRUD, checkout atómico y cancela
  const location=await create('ubicacion',{id_almacen:warehouse.id_almacen,codigo:'A1'});
  const pa=await create('producto_almacen',{id_producto:product.id_producto,id_almacen:warehouse.id_almacen});
  const stock=await create('existencia',{id_producto_almacen:pa.id_producto_almacen,id_ubicacion:location.id_ubicacion,cantidad:3});
+ const expired=await create('lote',{id_producto:product.id_producto,codigo_lote:'VENC-'+stamp,fecha_caducidad:'2020-01-01'});
+ const countExpired={id_producto:product.id_producto,id_ubicacion:location.id_ubicacion,id_lote:expired.id_lote,cantidad:2,referencia:'Conteo físico de lote'};
+ const countPath='/api/v1/admin/operaciones/conteo';
+ assert.equal((await auth(api.post(countPath)).send(countExpired)).status,200);
+ assert.equal((await auth(api.post(countPath)).send({...countExpired,caducidad:true,cantidad:0,referencia:'Retiro de botellas vencidas'})).status,200);
+ const ledger=await auth(api.get('/api/v1/admin/kardex/'+product.id_producto));
+ assert.equal(ledger.status,200);
+ assert.equal(ledger.body.data[0].movimiento,'Salida por caducidad');
+ assert.equal(Number(ledger.body.data[0].unidades),-2);
+ assert.equal(ledger.body.data[0].codigo_lote,expired.codigo_lote);
  const catalog=await api.get('/api/v1/productos').query({q:product.sku});assert.equal(catalog.status,200);assert.ok(catalog.body.data.some(p=>p.id===product.id_producto));
  const cartItems=[{id_producto:product.id_producto,cantidad:2}];
  assert.equal((await auth(api.put('/api/v1/carrito')).send({items:cartItems})).status,200);
