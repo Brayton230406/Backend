@@ -1,5 +1,6 @@
 import { pool, transaction } from '../config/db.js';
 import { HttpError } from '../lib/http.js';
+import { availableStockSql } from './available-stock.js';
 async function read(db, customer) {
   const { rows } = await db.query(`SELECT d.id_producto,d.cantidad FROM carrito c
     JOIN detalle_carrito d USING(id_carrito) JOIN producto p USING(id_producto)
@@ -27,8 +28,11 @@ export async function replace(customer, items, expected) {
     const {rows:[cart]}=await db.query("INSERT INTO carrito(id_cliente) VALUES($1) ON CONFLICT(id_cliente) WHERE estado='activo' AND id_cliente IS NOT NULL DO UPDATE SET id_cliente=EXCLUDED.id_cliente RETURNING id_carrito",[customer]);
     await db.query('DELETE FROM detalle_carrito WHERE id_carrito=$1',[cart.id_carrito]);
     for (const item of items) {
-      const {rowCount}=await db.query('SELECT id_producto FROM producto WHERE id_producto=$1 AND activo',[item.id_producto]);
-      if (!rowCount) throw new HttpError(422,'Producto inexistente o inactivo.');
+      const {rows:[product]}=await db.query(
+        `SELECT p.nombre, ${availableStockSql} AS stock FROM producto p WHERE p.id_producto=$1 AND p.activo`, [item.id_producto]);
+      if (!product) throw new HttpError(422,'Producto inexistente o inactivo.');
+      if (item.cantidad > product.stock) throw new HttpError(409,
+        `Solo hay ${Math.floor(product.stock)} unidades disponibles de ${product.nombre}.`);
       await db.query('INSERT INTO detalle_carrito(id_carrito,id_producto,cantidad) VALUES($1,$2,$3)',[cart.id_carrito,item.id_producto,item.cantidad]);
     }
     return items;

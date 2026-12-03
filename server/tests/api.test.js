@@ -73,6 +73,7 @@ test('PostgreSQL: cuenta, carrito, pedido, inventario y administración', {
   await api.put(prefix + '/carrito').set('Authorization', token).send({items, previos: []}).expect(200);
   await api.put(prefix + '/carrito').set('Authorization', token).send({items: [], previos: []}).expect(409);
   await api.post(prefix + '/admin/operaciones/conteo').set('Authorization', token).send({}).expect(403);
+  await api.put(prefix + '/carrito').set('Authorization', token).send({items:[{id_producto:id,cantidad:3}]}).expect(409);
   const {body: cart} = await api.get(prefix + '/carrito').set('Authorization', token).expect(200);
   assert.equal(Number(cart.data[0].cantidad), 2);
   await api.post(prefix + '/pedidos').set('Authorization', token).send({items:[{id_producto:id,cantidad:3}],modalidad_entrega:'retiro'}).expect(409);
