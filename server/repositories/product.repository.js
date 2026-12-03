@@ -5,7 +5,7 @@ const category = `COALESCE((SELECT c.nombre FROM producto_categoria pc JOIN cate
  WHERE pc.id_producto=p.id_producto AND c.nombre <> ALL($2::text[]) ORDER BY c.id_categoria LIMIT 1),'Otros')`;
 import { availableStockSql } from './available-stock.js';
 const select = `SELECT p.id_producto::text AS id,p.nombre AS name,p.precio_base::float8 AS price,
- ${category} AS category,pr.nombre AS size,COALESCE(p.descripcion,'Sin descripción') AS description,
+ ${category} AS category,pr.nombre AS size,pr.unidades_pack AS "packUnits",COALESCE(p.descripcion,'Sin descripción') AS description,
  COALESCE((SELECT i.ruta FROM imagen_producto i WHERE i.id_producto=p.id_producto ORDER BY i.orden LIMIT 1),'assets/michoks-logo.svg') AS image,
  ARRAY(SELECT split_part(c.nombre, ': ', 2) FROM producto_categoria pc JOIN categoria c USING(id_categoria)
  WHERE pc.id_producto=p.id_producto AND c.nombre = ANY($2::text[]) ORDER BY c.id_categoria) AS occasions,
