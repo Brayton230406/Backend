@@ -92,7 +92,9 @@ async function receiveInTransaction(db,input){
   return receipt;
 }
 export function purchaseReceived(input) {
- return transaction(async db => {
+ return transaction(db => purchaseReceivedInTransaction(db,input));
+}
+export async function purchaseReceivedInTransaction(db,input) {
   const reference = 'Compra web ' + input.solicitud;
   await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[reference]);
   const previous = await db.query('SELECT * FROM recepcion_compra WHERE referencia=$1',[reference]);
@@ -111,7 +113,6 @@ export function purchaseReceived(input) {
    items.push({...detail,cantidad:line.cantidad,id_lote:line.id_lote});
   }
   return receiveInTransaction(db,{...purchase,id_ubicacion:input.id_ubicacion,referencia:reference,items});
- });
 }
 export async function dispatch(input){
  return transaction(async db=>{

@@ -46,6 +46,13 @@ export async function write(name,operation,key,input) {
   if (readonly.has(name)) throw new HttpError(403,'Las sesiones se gestionan mediante autenticación.');
   if (name==='usuario' && operation==='create') throw new HttpError(422,'Crea usuarios mediante el registro para generar su contraseña.');
   if (!input || typeof input!=='object' || Array.isArray(input)) throw new HttpError(422,'Objeto de datos inválido.');
+  let supplier;
+  if (name === 'producto' && Object.hasOwn(input,'id_proveedor')) {
+    const {id_proveedor,costo_proveedor,...fields} = input;
+    if (!/^\d{1,14}(\.\d{1,2})?$/.test(String(costo_proveedor))) throw new HttpError(422,'Revisa el costo por botella del proveedor.');
+    supplier = {id:id(id_proveedor),costo:costo_proveedor};
+    input = fields;
+  }
   let initialStock;
   if(name==='producto' && operation==='create'){
     const {stock_inicial,id_ubicacion,...product}=input;
@@ -60,6 +67,7 @@ export async function write(name,operation,key,input) {
   const where=t.primaryKey.map((c,i)=>`${quote(c)}=$${i+1}`).join(' AND ');
   const keys=operation==='create' ? [] : t.primaryKey.map(c=>{if (key?.[c]==null) throw new HttpError(422,`Falta clave ${c}.`); return key[c];});
   return transaction(async db=>{
+    if (name==='producto' && operation==='delete') await db.query('DELETE FROM producto_proveedor WHERE id_producto=$1',keys);
     let result;
     if (operation==='create') result=await db.query(`INSERT INTO ${quote(name)} (${fields.map(quote).join(',')}) VALUES (${fields.map((_,i)=>'$'+(i+1)).join(',')}) RETURNING ${columns(t)}`,fields.map(c=>input[c]));
     else if (operation==='replace') {
@@ -76,6 +84,12 @@ export async function write(name,operation,key,input) {
     else if (operation==='update') result=await db.query(`UPDATE ${quote(name)} SET ${fields.map((c,i)=>`${quote(c)}=$${keys.length+i+1}`).join(',')} WHERE ${where} RETURNING ${columns(t)}`,[...keys,...fields.map(c=>input[c])]);
     else result=await db.query(`DELETE FROM ${quote(name)} WHERE ${where} RETURNING ${columns(t)}`,keys);
     if (!result.rowCount) throw new HttpError(404,'Registro no encontrado.');
+    if (supplier) {
+      const active = await db.query('SELECT 1 FROM proveedor WHERE id_proveedor=$1 AND activo FOR SHARE',[supplier.id]);
+      if (!active.rowCount) throw new HttpError(422,'Selecciona un proveedor activo.');
+      await db.query(`INSERT INTO producto_proveedor(id_producto,id_proveedor,costo) VALUES($1,$2,$3)
+        ON CONFLICT (id_producto,id_proveedor) DO UPDATE SET costo=EXCLUDED.costo`,[result.rows[0].id_producto,supplier.id,supplier.costo]);
+    }
     if(initialStock?.cantidad>0) await recordCount(db,{...initialStock,id_producto:result.rows[0].id_producto,referencia:'Stock inicial al crear producto',initial:true});
     return result.rows[0];
   });
