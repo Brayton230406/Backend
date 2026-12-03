@@ -48,3 +48,19 @@ export async function kardex(req,res){
   if(!Number.isSafeInteger(offset)||offset<0)throw new HttpError(422,'Página inválida.');
   ok(res,await model.kardex(id(req.params.product),offset));
 }
+
+export async function purchaseReceived(req,res) {
+ const {items, solicitud, id_proveedor, id_ubicacion} = req.body || {};
+ if (!/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(solicitud)) throw new HttpError(422,'Identificador de solicitud inválido.');
+ if (!Array.isArray(items) || !items.length || items.length>100) throw new HttpError(422,'Selecciona entre 1 y 100 productos.');
+ const seen = new Set();
+ const lines = items.map(line => {
+  const product = id(line?.id_producto);
+  if (seen.has(product)) throw new HttpError(422,'Agrupa las botellas del mismo producto en una línea.');
+  seen.add(product);
+  if (!/^[1-9]\d{0,10}$/.test(String(line.cantidad))) throw new HttpError(422,'Ingresa un número entero positivo de botellas.');
+  if (!/^\d{1,14}(\.\d{1,2})?$/.test(String(line.costo))) throw new HttpError(422,'Ingresa el costo unitario en USD con hasta dos decimales.');
+  return {id_producto:product,id_lote:optionalId(line.id_lote),cantidad:line.cantidad,costo:line.costo};
+ }).sort((a,b)=>BigInt(a.id_producto)<BigInt(b.id_producto)?-1:1);
+ ok(res,await model.purchaseReceived({id_proveedor:id(id_proveedor),id_ubicacion:id(id_ubicacion),solicitud,items:lines}),201);
+}

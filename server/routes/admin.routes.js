@@ -9,6 +9,7 @@ api.post('/admin/operaciones/ubicacion',operations.createStockLocation);
 api.post('/admin/operaciones/conteo',operations.countStock);
 api.post('/admin/operaciones/facturar',operations.invoice);
 api.post('/admin/operaciones/pagar',operations.payment);
+api.post('/admin/operaciones/compra-recibida',operations.purchaseReceived);
 api.post('/admin/operaciones/recibir',operations.receive);
 api.post('/admin/operaciones/despachar',operations.dispatch);
 api.post('/admin/operaciones/entregar',operations.delivered);

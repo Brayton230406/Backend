@@ -119,6 +119,23 @@ test('PostgreSQL: cuenta, carrito, pedido, inventario y administración', {
   const stocked=await api.post('/api/productos').set('Authorization',adminToken).send({...fields,stock_inicial:4,id_ubicacion:location.data.id_ubicacion}).expect(201);
   const published=await api.get('/api/productos/'+stocked.body.data.id_producto).expect(200);
   assert.equal(Number(published.body.data.stock),4);
+  const createAdmin = async (table,data) => (await api.post(prefix+'/admin/'+table).set('Authorization',adminToken).send(data).expect(201)).body.data;
+  const terms = await createAdmin('condicion_pago',{nombre:'Contado '+suffix});
+  const supplier = await createAdmin('proveedor',{id_condicion_pago:terms.id_condicion_pago,razon_social:'Distribuidora QA',identificacion_fiscal:suffix});
+  const purchasePath = prefix+'/admin/operaciones/compra-recibida';
+  const productId = stocked.body.data.id_producto;
+  const delivery = {solicitud:randomUUID(),id_proveedor:supplier.id_proveedor,id_ubicacion:location.data.id_ubicacion,
+    items:[{id_producto:productId,cantidad:3,costo:'1.25'}]};
+  await api.post(purchasePath).set('Authorization',token).send(delivery).expect(403);
+  const {body:receipt} = await api.post(purchasePath).set('Authorization',adminToken).send(delivery).expect(201);
+  await api.post(purchasePath).set('Authorization',adminToken).send(delivery).expect(201);
+  const bought = await pool.query('SELECT id_proveedor,estado FROM compra WHERE id_compra=$1',[receipt.data.id_compra]);
+  assert.equal(bought.rows[0].id_proveedor,supplier.id_proveedor);
+  assert.equal(bought.rows[0].estado,'recibida');
+  assert.equal((await api.get('/api/productos/'+productId)).body.data.stock,7);
+  const quantities = cantidad => [{id_producto:productId,cantidad}];
+  await api.put(prefix+'/carrito').set('Authorization',token).send({items:quantities(8)}).expect(409);
+  await api.put(prefix+'/carrito').set('Authorization',token).send({items:quantities(7)}).expect(200);
   const count = (cantidad) => api.post(prefix + '/admin/operaciones/conteo').set('Authorization', adminToken)
     .send({id_producto:id,id_ubicacion:location.data.id_ubicacion,cantidad,referencia:'Conteo de prueba'});
   const {body: adjusted} = await count('8').expect(200);

@@ -67,8 +67,10 @@ export async function kardex(product,offset) {
     JOIN ubicacion u USING(id_ubicacion) LEFT JOIN lote l USING(id_lote)
     WHERE pa.id_producto=$1 ORDER BY m.fecha DESC,m.id_movimiento_inventario DESC LIMIT 25 OFFSET $2`,[product,offset])).rows;
 }
-export async function receive(input){
- return transaction(async db=>{
+export function receive(input){
+ return transaction(db => receiveInTransaction(db, input));
+}
+async function receiveInTransaction(db,input){
   const {rows:[purchase]}=await db.query('SELECT * FROM compra WHERE id_compra=$1 FOR UPDATE',[input.id_compra]);
   if(!purchase || !['confirmada','parcial'].includes(purchase.estado))fail('La compra debe estar confirmada o parcialmente recibida.');
   const {rows:[location]}=await db.query('SELECT * FROM ubicacion WHERE id_ubicacion=$1',[input.id_ubicacion]);
@@ -88,6 +90,27 @@ export async function receive(input){
   }
   await db.query(`UPDATE compra SET estado=CASE WHEN EXISTS(SELECT 1 FROM detalle_compra d WHERE id_compra=$1 AND d.cantidad>COALESCE((SELECT sum(r.cantidad_recibida) FROM detalle_recepcion r WHERE r.id_detalle_compra=d.id_detalle_compra),0)) THEN 'parcial' ELSE 'recibida' END WHERE id_compra=$1`,[purchase.id_compra]);
   return receipt;
+}
+export function purchaseReceived(input) {
+ return transaction(async db => {
+  const reference = 'Compra web ' + input.solicitud;
+  await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[reference]);
+  const previous = await db.query('SELECT * FROM recepcion_compra WHERE referencia=$1',[reference]);
+  if (previous.rowCount) return previous.rows[0];
+  const supplier = await db.query('SELECT 1 FROM proveedor WHERE id_proveedor=$1 AND activo FOR SHARE',[input.id_proveedor]);
+  if (!supplier.rowCount) fail('Selecciona un proveedor activo.');
+  const {rows:[purchase]} = await db.query("INSERT INTO compra(id_proveedor,estado) VALUES($1,'confirmada') RETURNING id_compra",[input.id_proveedor]);
+  const items = [];
+  for (const line of input.items) {
+   const product = await db.query('SELECT 1 FROM producto WHERE id_producto=$1 AND activo FOR UPDATE',[line.id_producto]);
+   if (!product.rowCount) fail('Selecciona un producto activo.');
+   await db.query(`INSERT INTO producto_proveedor(id_proveedor,id_producto,costo) VALUES($1,$2,$3)
+    ON CONFLICT(id_proveedor,id_producto) DO UPDATE SET costo=EXCLUDED.costo`,[input.id_proveedor,line.id_producto,line.costo]);
+   const {rows:[detail]} = await db.query(`INSERT INTO detalle_compra(id_compra,id_producto,cantidad,costo_unitario)
+    VALUES($1,$2,$3,$4) RETURNING id_detalle_compra`,[purchase.id_compra,line.id_producto,line.cantidad,line.costo]);
+   items.push({...detail,cantidad:line.cantidad,id_lote:line.id_lote});
+  }
+  return receiveInTransaction(db,{...purchase,id_ubicacion:input.id_ubicacion,referencia:reference,items});
  });
 }
 export async function dispatch(input){
