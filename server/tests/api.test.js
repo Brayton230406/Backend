@@ -97,8 +97,7 @@ test('PostgreSQL: cuenta, carrito, pedido, inventario y administración', {
   }).expect(204);
   await api.get(prefix + '/auth/me').set('Authorization', otherSession).expect(401);
   await api.get(prefix + '/auth/me').set('Authorization', token).expect(200);
-  await api.post(prefix + '/auth/logout').set('Authorization', token).expect(204);
-  await api.get(prefix + '/auth/me').set('Authorization', token).expect(401);
+
 
   const adminToken = await signIn(admin);
   await api.get('/api/pedidos').set('Authorization', adminToken).expect(200);
@@ -136,6 +135,12 @@ test('PostgreSQL: cuenta, carrito, pedido, inventario y administración', {
   const quantities = cantidad => [{id_producto:productId,cantidad}];
   await api.put(prefix+'/carrito').set('Authorization',token).send({items:quantities(8)}).expect(409);
   await api.put(prefix+'/carrito').set('Authorization',token).send({items:quantities(7)}).expect(200);
+  const orderReceived = cantidad => api.post(prefix+'/pedidos').set('Authorization',token).send({items:quantities(cantidad),modalidad_entrega:'retiro'});
+  await orderReceived(8).expect(409);
+  await orderReceived(7).expect(201);
+  assert.equal((await api.get('/api/productos/'+productId)).body.data.stock,0);
+  await api.post(prefix + '/auth/logout').set('Authorization', token).expect(204);
+  await api.get(prefix + '/auth/me').set('Authorization', token).expect(401);
   const count = (cantidad) => api.post(prefix + '/admin/operaciones/conteo').set('Authorization', adminToken)
     .send({id_producto:id,id_ubicacion:location.data.id_ubicacion,cantidad,referencia:'Conteo de prueba'});
   const {body: adjusted} = await count('8').expect(200);
