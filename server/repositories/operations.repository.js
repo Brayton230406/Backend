@@ -159,9 +159,11 @@ export async function delivered(input){
  });
 }
 
-export async function countStock({ id_producto, id_ubicacion, cantidad, referencia, id_lote, caducidad }) {
-  return transaction(async db => {
-    const product = await db.query('SELECT 1 FROM producto WHERE id_producto=$1 AND activo FOR UPDATE', [id_producto]);
+export function countStock(input) {
+  return transaction(db=>recordCount(db,input));
+}
+export async function recordCount(db,{ id_producto, id_ubicacion, cantidad, referencia, id_lote, caducidad, initial=false }) {
+    const product = await db.query('SELECT 1 FROM producto WHERE id_producto=$1 AND (activo OR $2) FOR UPDATE', [id_producto,initial]);
     if (!product.rowCount) throw new HttpError(404, 'Producto activo no encontrado.');
     const { rows: [location] } = await db.query('SELECT id_almacen FROM ubicacion WHERE id_ubicacion=$1', [id_ubicacion]);
     if (!location) throw new HttpError(404, 'Ubicación no encontrada.');
@@ -186,7 +188,6 @@ export async function countStock({ id_producto, id_ubicacion, cantidad, referenc
         VALUES ($1,$2,abs($3::numeric),$4)`, [stock.id_existencia, type, adjustment.diferencia, referencia]);
     }
     return { id_existencia: stock.id_existencia, cantidad };
-  });
 }
 
 export async function createStockLocation({ almacen, direccion, codigo }) {

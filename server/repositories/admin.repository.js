@@ -1,4 +1,6 @@
 import schema from '../config/schema.json' with {type:'json'};
+import { recordCount } from './operations.repository.js';
+import { id } from '../lib/http.js';
 import { transaction } from '../config/db.js';
 import { prisma } from '../orm/prisma.js';
 import { HttpError } from '../lib/http.js';
@@ -44,6 +46,13 @@ export async function write(name,operation,key,input) {
   if (readonly.has(name)) throw new HttpError(403,'Las sesiones se gestionan mediante autenticación.');
   if (name==='usuario' && operation==='create') throw new HttpError(422,'Crea usuarios mediante el registro para generar su contraseña.');
   if (!input || typeof input!=='object' || Array.isArray(input)) throw new HttpError(422,'Objeto de datos inválido.');
+  let initialStock;
+  if(name==='producto' && operation==='create'){
+    const {stock_inicial,id_ubicacion,...product}=input;
+    if(!['string','number'].includes(typeof stock_inicial) || !/^\d{1,11}$/.test(String(stock_inicial))) throw new HttpError(422,'Indica el stock inicial en botellas enteras, desde cero.');
+    initialStock={cantidad:Number(stock_inicial),id_ubicacion:Number(stock_inicial)>0?id(id_ubicacion):null};
+    input=product;
+  }
   const allowed=t.columns.filter(c=>!hidden.has(c.name) && !c.generated && (operation==='create' || !t.primaryKey.includes(c.name))).map(c=>c.name);
   if (Object.keys(input).some(c=>!allowed.includes(c))) throw new HttpError(422,'Campo desconocido, protegido o generado.');
   const fields=Object.keys(input);
@@ -67,6 +76,7 @@ export async function write(name,operation,key,input) {
     else if (operation==='update') result=await db.query(`UPDATE ${quote(name)} SET ${fields.map((c,i)=>`${quote(c)}=$${keys.length+i+1}`).join(',')} WHERE ${where} RETURNING ${columns(t)}`,[...keys,...fields.map(c=>input[c])]);
     else result=await db.query(`DELETE FROM ${quote(name)} WHERE ${where} RETURNING ${columns(t)}`,keys);
     if (!result.rowCount) throw new HttpError(404,'Registro no encontrado.');
+    if(initialStock?.cantidad>0) await recordCount(db,{...initialStock,id_producto:result.rows[0].id_producto,referencia:'Stock inicial al crear producto',initial:true});
     return result.rows[0];
   });
 }

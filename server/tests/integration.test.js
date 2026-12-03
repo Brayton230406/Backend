@@ -24,7 +24,7 @@ test('flujo MVC real con PostgreSQL: permisos, CRUD, checkout atómico y cancela
  const unit=await create('unidad_medida',{nombre:'Unidad '+stamp,simbolo:stamp});
  const size=await create('presentacion',{id_unidad_medida:unit.id_unidad_medida,nombre:'Botella 750 ml',cantidad:750});
  const brand=await create('marca',{nombre:'Marca '+stamp});
- const product=await create('producto',{id_marca:brand.id_marca,id_presentacion:size.id_presentacion,sku:'SKU-'+stamp,ingredientes:'Composición interna de prueba',rotacion:'FIFO',nombre:'Pedro Picapiedra · prueba',precio_base:'12.50'});
+ const product=await create('producto',{stock_inicial:0,id_marca:brand.id_marca,id_presentacion:size.id_presentacion,sku:'SKU-'+stamp,ingredientes:'Composición interna de prueba',rotacion:'FIFO',nombre:'Pedro Picapiedra · prueba',precio_base:'12.50'});
  const schema=await auth(api.get('/api/v1/admin/esquema/producto'));
  assert.equal(schema.status,200); assert.equal(schema.body.data.name,'producto');
  const record=await auth(api.get('/api/v1/admin/producto/registro').query({id_producto:product.id_producto}));

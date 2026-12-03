@@ -103,7 +103,7 @@ test('PostgreSQL: cuenta, carrito, pedido, inventario y administración', {
   await api.get('/api/pedidos').set('Authorization', adminToken).expect(200);
   const baseProduct = await pool.query('SELECT id_marca,id_presentacion FROM producto WHERE id_producto=$1', [id]);
   const fields = {...baseProduct.rows[0], sku: 'crud-' + suffix, nombre: 'Producto CRUD', precio_base: '9.50'};
-  const {body: created} = await api.post('/api/productos').set('Authorization', adminToken).send(fields).expect(201);
+  const {body: created} = await api.post('/api/productos').set('Authorization', adminToken).send({...fields,stock_inicial:0}).expect(201);
   const productPath = '/api/productos/' + created.data.id_producto;
   await api.put(productPath).set('Authorization', adminToken).send({...fields,nombre:'Editado'}).expect(200);
   await api.delete(productPath).set('Authorization', adminToken).expect(204);
@@ -114,6 +114,10 @@ test('PostgreSQL: cuenta, carrito, pedido, inventario y administración', {
   }
   const {body: location} = await api.post(prefix + '/admin/operaciones/ubicacion')
     .set('Authorization', adminToken).send({almacen:'Conteo ' + suffix,direccion:'Dirección de prueba',codigo:'A'}).expect(201);
+  await api.post('/api/productos').set('Authorization',adminToken).send(fields).expect(422);
+  const stocked=await api.post('/api/productos').set('Authorization',adminToken).send({...fields,stock_inicial:4,id_ubicacion:location.data.id_ubicacion}).expect(201);
+  const published=await api.get('/api/productos/'+stocked.body.data.id_producto).expect(200);
+  assert.equal(Number(published.body.data.stock),4);
   const count = (cantidad) => api.post(prefix + '/admin/operaciones/conteo').set('Authorization', adminToken)
     .send({id_producto:id,id_ubicacion:location.data.id_ubicacion,cantidad,referencia:'Conteo de prueba'});
   const {body: adjusted} = await count('8').expect(200);
