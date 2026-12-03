@@ -6,7 +6,7 @@ try {
     await db.query('SELECT pg_advisory_xact_lock(682026)');
     const { rows: [{ present }] } = await db.query("SELECT to_regnamespace('michoks') IS NOT NULL AS present");
     if (!present) await db.query(await readFile(new URL('../../database/michoks-68.sql', import.meta.url), 'utf8'));
-    await db.query(await readFile(new URL('../prisma/migrations/20261202000000_rotacion_producto/migration.sql', import.meta.url), 'utf8'));
+    await db.query(await readFile(new URL('../prisma/migrations/20261203000000_simplificar_producto/migration.sql', import.meta.url), 'utf8'));
     await db.query(`INSERT INTO michoks.estado_pedido(nombre, es_anulado)
       VALUES ('Pendiente', false), ('Anulado', true) ON CONFLICT (nombre) DO NOTHING`);
   });

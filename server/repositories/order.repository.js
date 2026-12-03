@@ -25,9 +25,9 @@ export async function create(customer, input) {
       const {rows:[line]}=await db.query('INSERT INTO detalle_pedido(id_pedido,id_producto,cantidad,precio_unitario) VALUES($1,$2,$3,$4) RETURNING id_detalle_pedido',[order.id_pedido,item.id_producto,item.cantidad,product.precio_base]);
       // Bloqueo de existencias evita sobreventa entre clientes concurrentes.
       const {rows:stock}=await db.query(`SELECT e.* FROM existencia e JOIN producto_almacen pa USING(id_producto_almacen) LEFT JOIN lote l USING(id_lote)
-        WHERE pa.id_producto=$1 AND (l.fecha_caducidad IS NULL OR l.fecha_caducidad>=CURRENT_DATE) ORDER BY CASE WHEN $2='FEFO' THEN l.fecha_caducidad END NULLS LAST,
+        WHERE pa.id_producto=$1 AND (l.fecha_caducidad IS NULL OR l.fecha_caducidad>=CURRENT_DATE) ORDER BY CASE WHEN NOT EXISTS (SELECT 1 FROM michoks_archivo.producto_configuracion c WHERE c.id_producto=pa.id_producto AND c.rotacion='FIFO') THEN l.fecha_caducidad END NULLS LAST,
         (SELECT min(m.fecha) FROM movimiento_inventario m JOIN tipo_movimiento t USING(id_tipo_movimiento)
-          WHERE m.id_existencia=e.id_existencia AND t.signo=1) NULLS LAST,e.id_existencia FOR UPDATE OF e`,[item.id_producto,product.rotacion]);
+          WHERE m.id_existencia=e.id_existencia AND t.signo=1) NULLS LAST,e.id_existencia FOR UPDATE OF e`,[item.id_producto]);
       let pending=String(item.cantidad);
       for (const entry of stock) {
         const {rows:[allocation]}=await db.query(`SELECT LEAST($1::numeric,GREATEST($2::numeric-COALESCE(sum(cantidad),0),0)) AS take

@@ -24,7 +24,7 @@ test('flujo MVC real con PostgreSQL: permisos, CRUD, checkout atómico y cancela
  const unit=await create('unidad_medida',{nombre:'Unidad '+stamp,simbolo:stamp});
  const size=await create('presentacion',{id_unidad_medida:unit.id_unidad_medida,nombre:'Botella 750 ml',cantidad:750});
  const brand=await create('marca',{nombre:'Marca '+stamp});
- const product=await create('producto',{stock_inicial:0,id_marca:brand.id_marca,id_presentacion:size.id_presentacion,sku:'SKU-'+stamp,ingredientes:'Composición interna de prueba',rotacion:'FIFO',nombre:'Pedro Picapiedra · prueba',precio_base:'12.50'});
+ const product=await create('producto',{stock_inicial:0,id_marca:brand.id_marca,id_presentacion:size.id_presentacion,sku:'SKU-'+stamp,nombre:'Pedro Picapiedra · prueba',precio_base:'12.50'});
  const schema=await auth(api.get('/api/v1/admin/esquema/producto'));
  assert.equal(schema.status,200); assert.equal(schema.body.data.name,'producto');
  const record=await auth(api.get('/api/v1/admin/producto/registro').query({id_producto:product.id_producto}));
@@ -46,7 +46,7 @@ test('flujo MVC real con PostgreSQL: permisos, CRUD, checkout atómico y cancela
  assert.equal(Number(ledger.body.data[0].unidades),-2);
  assert.equal(ledger.body.data[0].codigo_lote,expired.codigo_lote);
  const catalog=await api.get('/api/v1/productos').query({q:product.sku});assert.equal(catalog.status,200);assert.ok(catalog.body.data.some(p=>p.id===product.id_producto));
- assert.ok(!JSON.stringify(catalog.body.data).includes('Composición interna de prueba'));
+ assert.ok(!Object.hasOwn(product,'ingredientes') && !Object.hasOwn(product,'rotacion'));
  const cartItems=[{id_producto:product.id_producto,cantidad:2}];
  assert.equal((await auth(api.put('/api/v1/carrito')).send({items:cartItems})).status,200);
  assert.equal((await auth(api.get('/api/v1/carrito'))).body.data.length,1);
