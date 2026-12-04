@@ -60,7 +60,18 @@ export async function purchaseReceived(req,res) {
   seen.add(product);
   if (!/^[1-9]\d{0,10}$/.test(String(line.cantidad))) throw new HttpError(422,'Ingresa un número entero positivo de botellas.');
   if (!/^\d{1,14}(\.\d{1,2})?$/.test(String(line.costo))) throw new HttpError(422,'Ingresa el costo unitario en USD con hasta dos decimales.');
-  return {id_producto:product,id_lote:optionalId(line.id_lote),cantidad:line.cantidad,costo:line.costo};
+  const unidadesPorCompra = line.unidades_por_compra ?? 1;
+  if (!Number.isInteger(unidadesPorCompra) || unidadesPorCompra < 1 || unidadesPorCompra > 10000)
+   throw new HttpError(422,'Indica cuántas unidades contiene cada paquete.');
+  const cantidad = Number(line.cantidad) * unidadesPorCompra;
+  if (cantidad > 99999999999) throw new HttpError(422,'La cantidad total supera el máximo permitido.');
+  return {id_producto:product,id_lote:optionalId(line.id_lote),cantidad,costo:line.costo, unidadesPorCompra};
  }).sort((a,b)=>BigInt(a.id_producto)<BigInt(b.id_producto)?-1:1);
  ok(res,await model.purchaseReceived({id_proveedor:id(id_proveedor),id_ubicacion:id(id_ubicacion),solicitud,items:lines}),201);
+}
+
+export async function setRotation(req,res) {
+ const {rotacion} = req.body || {};
+ if (!['FIFO','FEFO'].includes(rotacion)) throw new HttpError(422,'Elige primero en entrar o primero en vencer.');
+ ok(res,await model.setRotation(id(req.params.product),rotacion));
 }

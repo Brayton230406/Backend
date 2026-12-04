@@ -11,3 +11,5 @@ export const createStockLocation = repository.createStockLocation;
 export const kardex=repository.kardex;
 
 export const purchaseReceived = repository.purchaseReceived;
+
+export const setRotation = repository.setRotation;

@@ -61,10 +61,14 @@ async function stockAt(db, placement, location, product, lot) {
 }
 export async function kardex(product,offset) {
   return (await pool.query(`SELECT m.id_movimiento_inventario,m.fecha,m.referencia,m.cantidad*t.signo AS unidades,
-    t.nombre AS movimiento,l.codigo_lote,l.fecha_caducidad,u.codigo AS ubicacion
+    t.nombre AS movimiento,l.codigo_lote,l.fecha_caducidad,u.codigo AS ubicacion,
+    d.costo_unitario, dr.cantidad_recibida*d.costo_unitario AS costo_entrada
     FROM movimiento_inventario m JOIN tipo_movimiento t USING(id_tipo_movimiento)
     JOIN existencia e USING(id_existencia) JOIN producto_almacen pa USING(id_producto_almacen)
     JOIN ubicacion u USING(id_ubicacion) LEFT JOIN lote l USING(id_lote)
+    LEFT JOIN recepcion_compra rc ON m.referencia='Recepción #'||rc.id_recepcion_compra AND t.nombre='Entrada por compra'
+    LEFT JOIN detalle_compra d ON d.id_compra=rc.id_compra AND d.id_producto=pa.id_producto
+    LEFT JOIN detalle_recepcion dr ON dr.id_recepcion_compra=rc.id_recepcion_compra AND dr.id_detalle_compra=d.id_detalle_compra
     WHERE pa.id_producto=$1 ORDER BY m.fecha DESC,m.id_movimiento_inventario DESC LIMIT 25 OFFSET $2`,[product,offset])).rows;
 }
 export function receive(input){
@@ -104,12 +108,17 @@ export async function purchaseReceivedInTransaction(db,input) {
   const {rows:[purchase]} = await db.query("INSERT INTO compra(id_proveedor,estado) VALUES($1,'confirmada') RETURNING id_compra",[input.id_proveedor]);
   const items = [];
   for (const line of input.items) {
-   const product = await db.query('SELECT 1 FROM producto WHERE id_producto=$1 AND activo FOR UPDATE',[line.id_producto]);
+   const product = await db.query('SELECT unidades_pack FROM producto JOIN presentacion USING(id_presentacion) WHERE id_producto=$1 AND activo FOR UPDATE OF producto',[line.id_producto]);
    if (!product.rowCount) fail('Selecciona un producto activo.');
+   const factor = line.unidadesPorCompra ?? 1;
+   if (factor > 1 && product.rows[0].unidades_pack > 1)
+    fail('Para desglosar paquetes, selecciona el producto que se vende por unidad.');
+   if (factor > 1 && !line.id_lote) fail('Selecciona el lote de las unidades recibidas.');
+   const {rows:[{unitCost}]} = await db.query('SELECT ($1::numeric/$2)::numeric(16,2) AS "unitCost"',[line.costo,String(factor)]);
    await db.query(`INSERT INTO producto_proveedor(id_proveedor,id_producto,costo) VALUES($1,$2,$3)
-    ON CONFLICT(id_proveedor,id_producto) DO UPDATE SET costo=EXCLUDED.costo`,[input.id_proveedor,line.id_producto,line.costo]);
+    ON CONFLICT(id_proveedor,id_producto) DO UPDATE SET costo=EXCLUDED.costo`,[input.id_proveedor,line.id_producto,unitCost]);
    const {rows:[detail]} = await db.query(`INSERT INTO detalle_compra(id_compra,id_producto,cantidad,costo_unitario)
-    VALUES($1,$2,$3,$4) RETURNING id_detalle_compra`,[purchase.id_compra,line.id_producto,line.cantidad,line.costo]);
+    VALUES($1,$2,$3,$4) RETURNING id_detalle_compra`,[purchase.id_compra,line.id_producto,line.cantidad,unitCost]);
    items.push({...detail,cantidad:line.cantidad,id_lote:line.id_lote});
   }
   return receiveInTransaction(db,{...purchase,id_ubicacion:input.id_ubicacion,referencia:reference,items});
@@ -224,4 +233,13 @@ export async function createStockLocation({ almacen, direccion, codigo }) {
     if (!location) fail('El almacén ya tiene una ubicación con ese código.');
     return location;
   });
+}
+
+export async function setRotation(product,rotacion) {
+ const {rows:[row]} = await pool.query(`INSERT INTO michoks_archivo.producto_configuracion(id_producto,rotacion)
+   SELECT id_producto,$2 FROM producto WHERE id_producto=$1
+   ON CONFLICT(id_producto) DO UPDATE SET rotacion=EXCLUDED.rotacion
+   RETURNING rotacion`,[product,rotacion]);
+ if (!row) throw new HttpError(404,'Producto inexistente.');
+ return row;
 }

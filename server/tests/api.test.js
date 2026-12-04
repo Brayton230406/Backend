@@ -123,8 +123,9 @@ test('PostgreSQL: cuenta, carrito, pedido, inventario y administración', {
   const supplier = await createAdmin('proveedor',{id_condicion_pago:terms.id_condicion_pago,razon_social:'Distribuidora QA',identificacion_fiscal:suffix});
   const purchasePath = prefix+'/admin/operaciones/compra-recibida';
   const productId = stocked.body.data.id_producto;
+  const lot = await createAdmin('lote',{id_producto:productId,codigo_lote:'LOTE-'+suffix});
   const delivery = {solicitud:randomUUID(),id_proveedor:supplier.id_proveedor,id_ubicacion:location.data.id_ubicacion,
-    items:[{id_producto:productId,cantidad:3,costo:'1.25'}]};
+    items:[{id_producto:productId,id_lote:lot.id_lote,cantidad:1,unidades_por_compra:3,costo:'3.75'}]};
   await api.post(purchasePath).set('Authorization',token).send(delivery).expect(403);
   const {body:receipt} = await api.post(purchasePath).set('Authorization',adminToken).send(delivery).expect(201);
   await api.post(purchasePath).set('Authorization',adminToken).send(delivery).expect(201);
@@ -132,6 +133,11 @@ test('PostgreSQL: cuenta, carrito, pedido, inventario y administración', {
   assert.equal(bought.rows[0].id_proveedor,supplier.id_proveedor);
   assert.equal(bought.rows[0].estado,'recibida');
   assert.equal((await api.get('/api/productos/'+productId)).body.data.stock,7);
+  const {body:kardex} = await api.get(prefix+'/admin/kardex/'+productId).set('Authorization',adminToken).expect(200);
+  const entry = kardex.data.find(row=>row.movimiento==='Entrada por compra');
+  assert.equal(Number(entry.unidades),3);
+  assert.equal(Number(entry.costo_unitario),1.25);
+  assert.equal(entry.codigo_lote,lot.codigo_lote);
   const quantities = cantidad => [{id_producto:productId,cantidad}];
   await api.put(prefix+'/carrito').set('Authorization',token).send({items:quantities(8)}).expect(409);
   await api.put(prefix+'/carrito').set('Authorization',token).send({items:quantities(7)}).expect(200);
