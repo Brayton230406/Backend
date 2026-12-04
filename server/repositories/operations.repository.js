@@ -113,7 +113,7 @@ export async function purchaseReceivedInTransaction(db,input) {
    const factor = line.unidadesPorCompra ?? 1;
    if (factor > 1 && product.rows[0].unidades_pack > 1)
     fail('Para desglosar paquetes, selecciona el producto que se vende por unidad.');
-   if (factor > 1 && !line.id_lote) fail('Selecciona el lote de las unidades recibidas.');
+   if (input.id_ubicacion && factor > 1 && !line.id_lote) fail('Selecciona el lote de las unidades recibidas.');
    const {rows:[{unitCost}]} = await db.query('SELECT ($1::numeric/$2)::numeric(16,2) AS "unitCost"',[line.costo,String(factor)]);
    await db.query(`INSERT INTO producto_proveedor(id_proveedor,id_producto,costo) VALUES($1,$2,$3)
     ON CONFLICT(id_proveedor,id_producto) DO UPDATE SET costo=EXCLUDED.costo`,[input.id_proveedor,line.id_producto,unitCost]);
@@ -121,6 +121,7 @@ export async function purchaseReceivedInTransaction(db,input) {
     VALUES($1,$2,$3,$4) RETURNING id_detalle_compra`,[purchase.id_compra,line.id_producto,line.cantidad,unitCost]);
    items.push({...detail,cantidad:line.cantidad,id_lote:line.id_lote});
   }
+  if (!input.id_ubicacion) return purchase;
   return receiveInTransaction(db,{...purchase,id_ubicacion:input.id_ubicacion,referencia:reference,items});
 }
 export async function dispatch(input){

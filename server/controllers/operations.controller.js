@@ -50,7 +50,7 @@ export async function kardex(req,res){
 }
 
 export async function purchaseReceived(req,res) {
- const {items, solicitud, id_proveedor, id_ubicacion} = req.body || {};
+ const {items, solicitud, id_proveedor, id_ubicacion, solo_orden} = req.body || {};
  if (!/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(solicitud)) throw new HttpError(422,'Identificador de solicitud inválido.');
  if (!Array.isArray(items) || !items.length || items.length>100) throw new HttpError(422,'Selecciona entre 1 y 100 productos.');
  const seen = new Set();
@@ -67,7 +67,7 @@ export async function purchaseReceived(req,res) {
   if (cantidad > 99999999999) throw new HttpError(422,'La cantidad total supera el máximo permitido.');
   return {id_producto:product,id_lote:optionalId(line.id_lote),cantidad,costo:line.costo, unidadesPorCompra};
  }).sort((a,b)=>BigInt(a.id_producto)<BigInt(b.id_producto)?-1:1);
- ok(res,await model.purchaseReceived({id_proveedor:id(id_proveedor),id_ubicacion:id(id_ubicacion),solicitud,items:lines}),201);
+ ok(res,await model.purchaseReceived({id_proveedor:id(id_proveedor),id_ubicacion:solo_orden===true ? null : id(id_ubicacion),solicitud,items:lines}),201);
 }
 
 export async function setRotation(req,res) {
