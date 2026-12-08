@@ -12,9 +12,7 @@ export async function kardex({ producto, lote, desde, hasta, tipo, motivo, limit
       (m.cantidad*t.signo)::float8 AS unidades, t.nombre AS movimiento, pa.id_producto::text, p.nombre AS producto, p.sku,
       e.id_lote::text, l.codigo_lote, l.fecha_caducidad::text, ld.fecha_ingreso::text AS fecha_ingreso_lote,
       a.nombre AS almacen, u.codigo AS ubicacion,
-      -- Las salidas se valoran al costo de compra del lote del que salen (FEFO/FIFO por lote).
-      COALESCE(cc.costo_unitario, CASE WHEN e.id_lote IS NOT NULL THEN max(cc.costo_unitario) OVER (PARTITION BY e.id_lote) END)::text AS costo_unitario,
-      round(m.cantidad*COALESCE(cc.costo_unitario, CASE WHEN e.id_lote IS NOT NULL THEN max(cc.costo_unitario) OVER (PARTITION BY e.id_lote) END), 2)::text AS costo_total,
+      cc.costo_unitario AS costo_compra,
       md.observacion, COALESCE(md.fecha_efectiva, m.fecha::date)::text AS fecha_efectiva, md.documento_tipo, md.documento_id::text,
       md.id_movimiento_corregido::text, mo.nombre AS motivo, mo.codigo AS motivo_codigo, us.nombre AS responsable,
       COALESCE(md.saldo_producto, sum(m.cantidad*t.signo) OVER (PARTITION BY pa.id_producto ORDER BY m.fecha, m.id_movimiento_inventario))::float8 AS saldo,
@@ -36,7 +34,13 @@ export async function kardex({ producto, lote, desde, hasta, tipo, motivo, limit
   ) SELECT * FROM mov WHERE ($2::bigint IS NULL OR id_lote=$2::text)
     AND ($3::date IS NULL OR fecha_efectiva::date>=$3) AND ($4::date IS NULL OR fecha_efectiva::date<=$4)
     AND ($5::text IS NULL OR movimiento=$5) AND ($6::text IS NULL OR motivo_codigo=$6)`;
-  const { rows } = await pool.query(`${base} ORDER BY fecha DESC, id::bigint DESC LIMIT $7 OFFSET $8`, [...params, limit, offset]);
+  // El costo se calcula solo para la página pedida: entradas por compra al costo de su línea; el resto al costo
+  // del lote (compra promedio o, en cajas armadas, el costo de los componentes consumidos ÷ cajas).
+  const { rows } = await pool.query(`SELECT x.*, round(c.costo, 2)::text AS costo_unitario, round(x.cantidad::numeric*c.costo, 2)::text AS costo_total
+    FROM (${base} ORDER BY fecha DESC, id::bigint DESC LIMIT $7 OFFSET $8) x
+    CROSS JOIN LATERAL (SELECT COALESCE(x.costo_compra, michoks_ext.costo_lote(x.id_lote::bigint)) AS costo) c
+    ORDER BY x.fecha DESC, x.id::bigint DESC`, [...params, limit, offset]);
+  for (const row of rows) delete row.costo_compra;
   const { rows: [{ total }] } = await pool.query(`SELECT count(*)::int AS total FROM (${base}) x`, params);
   return { rows, total };
 }

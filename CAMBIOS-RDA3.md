@@ -1,0 +1,40 @@
+# MICHOKS · RDA 3 — Qué se hizo y qué se corrigió (backend)
+
+## Enlaces
+
+| Qué | Enlace |
+| --- | --- |
+| API publicada (Render) | https://michoks-web.onrender.com/api/v1/salud |
+| Tienda y panel (frontend) | https://michoks-frontend.onrender.com |
+| Código del frontend y sus cambios | https://github.com/Brayton230406/Frontend/blob/main/CAMBIOS-RDA3.md |
+| Informe completo (PDF) | https://github.com/Brayton230406/Frontend/blob/main/docs/RDA3-MICHOKS.pdf |
+
+## Qué se hizo en el RDA 3
+
+- **Reglas en el servidor**, dentro de transacciones: lotes con fecha de ingreso y caducidad, salida **FEFO o FIFO** por categoría o por producto, reservas por lote, Kardex inmutable con correcciones compensatorias y transiciones de pedido validadas.
+- **Compras por empaque** (six pack, jaba): se registran paquetes y se guardan unidades mínimas con costo unitario = costo del paquete ÷ unidades.
+- **Productos compuestos:** «armar al vender» (disponible = componente que menos alcanza) y «stock propio» (armado previo con lote ARM-n).
+- **Seguridad:** JWT con sesión revocable, roles y propiedad, helmet, límite de tasa, CORS con lista exacta, errores por campo e idempotencia (`Idempotency-Key`).
+- **Migración aditiva e idempotente** (`server/prisma/migrations/20261207000000_rda3_operacion`) que se aplica al arrancar en Render.
+
+## Correcciones de la prueba desde cero (ejemplo Zhumir por jabas y six packs)
+
+| Problema | Corrección | Archivo |
+| --- | --- | --- |
+| País de la marca: «Ecuador» en una columna `CHAR(2)` daba un 422 genérico | Validación de longitud por campo en los catálogos y mensaje para `ck_marca_pais` | `server/repositories/admin.repository.js`, `server/middleware/errors.js` |
+| El Kardex de administración no devolvía el costo | `/admin/kardex` devuelve `costo_unitario` y `costo_total` | `server/repositories/admin-inventory.repository.js` |
+| La caja armada (lote ARM-n) no tenía costo | Función `michoks_ext.costo_lote`: lote comprado = promedio ponderado de sus compras; lote armado = costo de los componentes consumidos ÷ cajas (si falta algún costo, queda «sin costo») | migración RDA 3 |
+| `/admin/resumen` tardaba 3,2 s en producción | Consulta por conjuntos: **0,17 s**, mismos contadores | `server/repositories/admin-catalogs.repository.js` |
+
+## Pruebas
+
+```bash
+npm run lint
+npm test        # 31/31 con PostgreSQL de pruebas (DATABASE_URL en .env)
+```
+
+Incluyen: FEFO de Coca-Cola, FIFO de whisky, caja Zhumir x12 en ambos modos, costo en entradas y salidas del Kardex, país de origen con error por campo y equivalencia del Resumen.
+
+## Despliegue
+
+Render despliega la rama `main` (servicio `michoks-web`). Al arrancar ejecuta `server/scripts/railway-init.js`, que aplica la migración. Las credenciales viven en variables de entorno de Render (`DATABASE_URL`, `JWT_SECRET`, `CORS_ORIGIN`), nunca en el repositorio.
