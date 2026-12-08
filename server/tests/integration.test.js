@@ -5,7 +5,7 @@ import { app } from '../app.js';
 import { pool } from '../config/db.js';
 const enabled=process.env.TEST_DATABASE==='true';
 after(async()=>{await pool.end();});
-test('flujo MVC real con PostgreSQL: permisos, CRUD, checkout atómico y cancelación',{skip:!enabled},async(t)=>{
+test('flujo MVC real con PostgreSQL: permisos, CRUD, checkout atómico y cancelación',{skip:!enabled},async()=>{
  // Solo ejecutar contra una base temporal explícitamente elegida por el operador.
  const api=request(app), stamp=Date.now().toString();
  const credentials={nombre_usuario:'cliente_'+stamp,nombre:'Cliente Prueba',correo:`cliente${stamp}@example.test`,password:'ClavePrueba-12345',mayor_edad:true,acepta_terminos:true};
@@ -33,8 +33,11 @@ test('flujo MVC real con PostgreSQL: permisos, CRUD, checkout atómico y cancela
  assert.equal((await auth(api.get('/api/v1/admin/__proto__/registro').query({id:'1'}))).status,404);
  const warehouse=await create('almacen',{nombre:'Almacén '+stamp,direccion:'Calle de prueba 123'});
  const location=await create('ubicacion',{id_almacen:warehouse.id_almacen,codigo:'A1'});
- const pa=await create('producto_almacen',{id_producto:product.id_producto,id_almacen:warehouse.id_almacen});
- const stock=await create('existencia',{id_producto_almacen:pa.id_producto_almacen,id_ubicacion:location.id_ubicacion,cantidad:3});
+ // Las existencias solo cambian con operaciones trazables: la edición directa se rechaza.
+ assert.equal((await auth(api.post('/api/v1/admin/existencia')).send({cantidad:3})).status,403);
+ const counted=await auth(api.post('/api/v1/admin/operaciones/conteo')).send({id_producto:product.id_producto,id_ubicacion:location.id_ubicacion,cantidad:'3',referencia:'Stock inicial de prueba'});
+ assert.equal(counted.status,200,JSON.stringify(counted.body));
+ const stock=counted.body.data;
  const expired=await create('lote',{id_producto:product.id_producto,codigo_lote:'VENC-'+stamp,fecha_caducidad:'2020-01-01'});
  const countExpired={id_producto:product.id_producto,id_ubicacion:location.id_ubicacion,id_lote:expired.id_lote,cantidad:2,referencia:'Conteo físico de lote'};
  const countPath='/api/v1/admin/operaciones/conteo';
