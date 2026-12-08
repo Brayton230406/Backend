@@ -316,6 +316,9 @@ test('RDA 3: productos, lotes FEFO/FIFO, caducidad, Kardex, compuestos, pedidos 
     }
     const built = await post('/admin/inventario/armado', { id_producto: ready.id_producto, id_ubicacion: location.id_ubicacion, cantidad: 1 }, 201, admin, { 'Idempotency-Key': randomUUID() });
     assert.equal(built.saldo_producto, 1);
+    // Estos sabores entraron por stock inicial y ajuste (sin costo de compra): la caja queda «sin costo», no con un costo parcial.
+    const builtEntry = (await get(`/admin/kardex?producto=${ready.id_producto}&tipo=${encodeURIComponent('Entrada por armado')}`)).data[0];
+    assert.equal(builtEntry.codigo_lote, 'ARM-' + built.id_armado); assert.equal(builtEntry.costo_unitario, null);
     const cocoAfterBuild = (await get('/admin/productos/' + coco)).data.existencia;
     assert.equal(cocoAfterBuild, 2);
     const boxOrder = await checkout([{ id_producto: ready.id_producto, cantidad: 1 }]);

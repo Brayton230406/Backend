@@ -228,3 +228,50 @@ LANGUAGE sql STABLE AS $$
   LEFT JOIN michoks_ext.producto_config c ON c.id_producto=pr.id_producto
   WHERE pr.id_producto=p
 $$;
+
+-- Costo unitario de un lote para valorar el Kardex.
+--  · Lote comprado: promedio ponderado de sus entradas por compra (costo de la línea recibida).
+--  · Lote armado (ARM-n): costo de los componentes consumidos en ese armado ÷ cajas armadas.
+--    Si algún componente no tiene costo conocido, devuelve NULL (mejor «sin costo» que un costo incompleto).
+CREATE OR REPLACE FUNCTION michoks_ext.costo_lote(p_lote BIGINT, p_nivel INT DEFAULT 0) RETURNS NUMERIC
+LANGUAGE plpgsql STABLE AS $$
+DECLARE
+  v_costo NUMERIC;
+  v_doc BIGINT;
+  v_cajas NUMERIC;
+  v_faltan INT;
+BEGIN
+  IF p_lote IS NULL OR p_nivel > 5 THEN RETURN NULL; END IF;
+  SELECT sum(m.cantidad*cc.costo_unitario)/NULLIF(sum(m.cantidad),0) INTO v_costo
+  FROM michoks.movimiento_inventario m
+  JOIN michoks.tipo_movimiento t ON t.id_tipo_movimiento=m.id_tipo_movimiento AND t.nombre='Entrada por compra'
+  JOIN michoks.existencia e ON e.id_existencia=m.id_existencia
+  JOIN michoks.producto_almacen pa ON pa.id_producto_almacen=e.id_producto_almacen
+  LEFT JOIN michoks_ext.movimiento_detalle md ON md.id_movimiento_inventario=m.id_movimiento_inventario
+  JOIN LATERAL (SELECT d.costo_unitario FROM michoks.detalle_recepcion dr
+      JOIN michoks.detalle_compra d ON d.id_detalle_compra=dr.id_detalle_compra
+      WHERE d.id_producto=pa.id_producto
+        AND dr.id_recepcion_compra=COALESCE(CASE WHEN md.documento_tipo='recepcion' THEN md.documento_id END,
+                                            substring(m.referencia FROM '^Recepción #([0-9]+)$')::bigint)
+      ORDER BY (dr.cantidad_recibida=m.cantidad) DESC, dr.id_detalle_recepcion LIMIT 1) cc ON true
+  WHERE e.id_lote=p_lote;
+  IF v_costo IS NOT NULL THEN RETURN round(v_costo, 4); END IF;
+
+  SELECT md.documento_id, m.cantidad INTO v_doc, v_cajas
+  FROM michoks.movimiento_inventario m
+  JOIN michoks.tipo_movimiento t ON t.id_tipo_movimiento=m.id_tipo_movimiento AND t.nombre='Entrada por armado'
+  JOIN michoks.existencia e ON e.id_existencia=m.id_existencia
+  JOIN michoks_ext.movimiento_detalle md ON md.id_movimiento_inventario=m.id_movimiento_inventario AND md.documento_tipo='armado'
+  WHERE e.id_lote=p_lote ORDER BY m.id_movimiento_inventario LIMIT 1;
+  IF v_doc IS NULL OR COALESCE(v_cajas,0)<=0 THEN RETURN NULL; END IF;
+
+  SELECT sum(x.cantidad*x.costo), count(*) FILTER (WHERE x.costo IS NULL) INTO v_costo, v_faltan
+  FROM (SELECT m.cantidad, michoks_ext.costo_lote(e.id_lote, p_nivel+1) AS costo
+        FROM michoks.movimiento_inventario m
+        JOIN michoks.tipo_movimiento t ON t.id_tipo_movimiento=m.id_tipo_movimiento AND t.nombre='Salida por armado'
+        JOIN michoks.existencia e ON e.id_existencia=m.id_existencia
+        JOIN michoks_ext.movimiento_detalle md ON md.id_movimiento_inventario=m.id_movimiento_inventario
+        WHERE md.documento_tipo='armado' AND md.documento_id=v_doc) x;
+  IF v_faltan>0 OR v_costo IS NULL THEN RETURN NULL; END IF;
+  RETURN round(v_costo/v_cajas, 4);
+END $$;
