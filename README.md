@@ -1,5 +1,8 @@
 # MICHOKS · API de la tienda
 
+> **RDA 3:** resumen en español de lo que se hizo y se corrigió, con enlaces → [CAMBIOS-RDA3.md](CAMBIOS-RDA3.md)
+
+
 Node.js 22+, Express 5, PostgreSQL y Prisma 6. La aplicación pública consume [la API v1](https://michoks-web.onrender.com/api/v1) desde [GitHub Pages](https://brayton230406.github.io/Frontend/).
 
 ## Ejecutar en desarrollo
