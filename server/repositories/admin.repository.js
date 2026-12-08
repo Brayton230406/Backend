@@ -73,6 +73,15 @@ export async function write(name,operation,key,input) {
   if (Object.keys(input).some(c=>!allowed.includes(c))) throw new HttpError(422,'Campo desconocido, protegido o generado.');
   const fields=Object.keys(input);
   if (operation!=='delete' && operation!=='replace' && !fields.length) throw new HttpError(422,'Introduce campos para guardar.');
+  // Longitud y formato por columna antes de llegar a la base, con el error junto al campo del formulario.
+  const fieldErrors={};
+  for (const c of t.columns) {
+    const value=input[c.name];
+    if (typeof value!=='string') continue;
+    const size=/^(?:VAR)?CHAR\((\d+)\)$/i.exec(c.type)?.[1];
+    if (size && value.length>Number(size)) fieldErrors[c.name]=c.name==='pais_origen' ? 'Elige el país (código de 2 letras, ej. EC).' : `Máximo ${size} caracteres.`;
+  }
+  if (Object.keys(fieldErrors).length) throw new HttpError(422,'Revisa los campos marcados.',fieldErrors);
   const where=t.primaryKey.map((c,i)=>`${quote(c)}=$${i+1}`).join(' AND ');
   const keys=operation==='create' ? [] : t.primaryKey.map(c=>{if (key?.[c]==null) throw new HttpError(422,`Falta clave ${c}.`); return key[c];});
   return transaction(async db=>{

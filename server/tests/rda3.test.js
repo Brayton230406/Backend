@@ -70,6 +70,15 @@ test('RDA 3: productos, lotes FEFO/FIFO, caducidad, Kardex, compuestos, pedidos 
     assert.ok(sups.data.some(o => o.value === String(supplier.id_proveedor) && o.activo));
   });
 
+  await t.test('catálogo genérico: país de origen con nombre completo da error junto al campo', async () => {
+    const wrong = await post('/admin/marca', { nombre: 'Marca país ' + s, pais_origen: 'Ecuador' }, 422);
+    assert.match(wrong.error.fields.pais_origen, /código de 2 letras/);
+    const lower = await post('/admin/marca', { nombre: 'Marca país ' + s, pais_origen: 'ec' }, 422);
+    assert.match(lower.error.fields.pais_origen, /código de 2 letras/);
+    const okBrand = await post('/admin/marca', { nombre: 'Marca país ' + s, pais_origen: 'EC' });
+    assert.equal(okBrand.pais_origen, 'EC');
+  });
+
   const base = (extra = {}) => ({ id_marca: brand.id_marca, id_presentacion: bottle.id_presentacion, precio_base: '1.25', proveedores: [{ id_proveedor: supplier.id_proveedor, costo: '0.60' }], ...extra });
   let coca;
   await t.test('CRUD de productos: validación por campo, presentación, proveedor y persistencia', async () => {
@@ -232,6 +241,10 @@ test('RDA 3: productos, lotes FEFO/FIFO, caducidad, Kardex, compuestos, pedidos 
     await post(path, { destino: 'Despachado' }, 200);
     const kardex = (await get(`/admin/kardex?producto=${coca.id_producto}&tipo=${encodeURIComponent('Salida por venta')}`)).data;
     assert.equal(kardex[0].referencia, 'Pedido #' + cocaOrder); assert.equal(kardex[0].unidades, -3); assert.equal(kardex[0].codigo_lote, 'CC-B-' + s);
+    // Kardex con costo: la salida se valora al costo de compra del lote CC-B (0,60 por botella).
+    assert.equal(Number(kardex[0].costo_unitario), 0.6); assert.equal(Number(kardex[0].costo_total), 1.8);
+    const entries = (await get(`/admin/kardex?producto=${coca.id_producto}&tipo=${encodeURIComponent('Entrada por compra')}`)).data;
+    assert.ok(entries.length >= 3 && entries.every(e => Number(e.costo_unitario) === 0.6 && Number(e.costo_total) === e.cantidad * 0.6));
     await post(path, { destino: 'Anulado', motivo: 'Cliente desistió de la compra' }, 409);
     await post(path, { destino: 'Entregado', receptor: 'Cliente Prueba' }, 200);
     const detail = (await get('/admin/pedidos/' + cocaOrder)).data;

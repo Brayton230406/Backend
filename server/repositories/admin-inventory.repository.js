@@ -12,6 +12,9 @@ export async function kardex({ producto, lote, desde, hasta, tipo, motivo, limit
       (m.cantidad*t.signo)::float8 AS unidades, t.nombre AS movimiento, pa.id_producto::text, p.nombre AS producto, p.sku,
       e.id_lote::text, l.codigo_lote, l.fecha_caducidad::text, ld.fecha_ingreso::text AS fecha_ingreso_lote,
       a.nombre AS almacen, u.codigo AS ubicacion,
+      -- Las salidas se valoran al costo de compra del lote del que salen (FEFO/FIFO por lote).
+      COALESCE(cc.costo_unitario, CASE WHEN e.id_lote IS NOT NULL THEN max(cc.costo_unitario) OVER (PARTITION BY e.id_lote) END)::text AS costo_unitario,
+      round(m.cantidad*COALESCE(cc.costo_unitario, CASE WHEN e.id_lote IS NOT NULL THEN max(cc.costo_unitario) OVER (PARTITION BY e.id_lote) END), 2)::text AS costo_total,
       md.observacion, COALESCE(md.fecha_efectiva, m.fecha::date)::text AS fecha_efectiva, md.documento_tipo, md.documento_id::text,
       md.id_movimiento_corregido::text, mo.nombre AS motivo, mo.codigo AS motivo_codigo, us.nombre AS responsable,
       COALESCE(md.saldo_producto, sum(m.cantidad*t.signo) OVER (PARTITION BY pa.id_producto ORDER BY m.fecha, m.id_movimiento_inventario))::float8 AS saldo,
@@ -24,6 +27,11 @@ export async function kardex({ producto, lote, desde, hasta, tipo, motivo, limit
     LEFT JOIN michoks_ext.movimiento_detalle md ON md.id_movimiento_inventario=m.id_movimiento_inventario
     LEFT JOIN michoks_ext.motivo_ajuste mo ON mo.id_motivo_ajuste=md.id_motivo_ajuste
     LEFT JOIN usuario us ON us.id_usuario=md.id_usuario
+    -- Costo de la entrada por compra: línea de la compra recibida en esa recepción para el mismo producto.
+    LEFT JOIN LATERAL (SELECT d.costo_unitario FROM detalle_recepcion dr JOIN detalle_compra d ON d.id_detalle_compra=dr.id_detalle_compra
+      WHERE t.nombre='Entrada por compra' AND d.id_producto=pa.id_producto
+        AND dr.id_recepcion_compra=COALESCE(CASE WHEN md.documento_tipo='recepcion' THEN md.documento_id END, substring(m.referencia FROM '^Recepción #([0-9]+)$')::bigint)
+      ORDER BY (dr.cantidad_recibida=m.cantidad) DESC, dr.id_detalle_recepcion LIMIT 1) cc ON true
     WHERE ($1::bigint IS NULL OR pa.id_producto=$1)
   ) SELECT * FROM mov WHERE ($2::bigint IS NULL OR id_lote=$2::text)
     AND ($3::date IS NULL OR fecha_efectiva::date>=$3) AND ($4::date IS NULL OR fecha_efectiva::date<=$4)
