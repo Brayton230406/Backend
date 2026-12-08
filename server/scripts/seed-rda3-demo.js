@@ -56,7 +56,7 @@ try {
   await product({ nombre: 'Caja surtida Zhumir x12 (se arma al vender)', sku: 'RDA3-ZH-KIT', id_marca: ids.zhumir, id_presentacion: ids.box, precio_base: '82.00',
     categorias: [ids.zhumirCat], proveedores: [], tipo: 'compuesto', modo_compuesto: 'armar_al_vender', componentes: parts,
     descripcion: '4 Coco, 4 Pink y 4 Maracuyá. Disponibilidad según el sabor con menos botellas.' });
-  const ready = await product({ nombre: 'Caja surtida Zhumir x12 (armada o del proveedor)', sku: 'RDA3-ZH-CAJA', id_marca: ids.zhumir, id_presentacion: ids.box, precio_base: '80.00',
+  const ready = await product({ nombre: 'Caja surtida Zhumir x12 (lista para regalar)', sku: 'RDA3-ZH-CAJA', id_marca: ids.zhumir, id_presentacion: ids.box, precio_base: '80.00',
     categorias: [ids.zhumirCat], proveedores: [{ id_proveedor: ids.dolser, costo: '50.00' }], tipo: 'compuesto', modo_compuesto: 'stock_propio', componentes: parts });
   const corona = await product({ nombre: 'Cerveza Corona botella 330 ml', sku: 'RDA3-CORONA-330', id_marca: ids.corona, id_presentacion: ids.s330, precio_base: '1.60',
     categorias: [ids.beer], proveedores: [{ id_proveedor: ids.arca, costo: '0.95' }] });
