@@ -145,16 +145,45 @@ export async function revokeSession(id, actor) {
   });
 }
 
-export async function dashboard() {
-  const { rows: [row] } = await pool.query(`SELECT
-    (SELECT count(*) FROM producto p WHERE michoks_ext.visible_en_tienda(p.id_producto) AND michoks_ext.disponible(p.id_producto)>=1)::int AS en_venta,
-    (SELECT count(*) FROM producto p WHERE michoks_ext.visible_en_tienda(p.id_producto) AND michoks_ext.disponible(p.id_producto)<1)::int AS agotados,
-    (SELECT count(*) FROM producto p WHERE p.activo AND NOT michoks_ext.visible_en_tienda(p.id_producto))::int AS ocultos,
-    (SELECT count(*) FROM producto WHERE NOT activo)::int AS inactivos,
+// Contadores del panel en una sola pasada por conjuntos. Equivale a michoks_ext.visible_en_tienda()
+// y michoks_ext.disponible() por producto, pero sin ~5 llamadas a funciones por fila: en la base gratuita
+// de Render la versión por fila tardaba ~3,2 s con unos 300 productos (prueba de equivalencia en rda3.test.js).
+export const DASHBOARD_SQL = `WITH reservas AS (
+    SELECT id_existencia, sum(cantidad) AS cantidad FROM reserva_inventario
+    WHERE activa AND (vence_en IS NULL OR vence_en>now()) GROUP BY id_existencia),
+  propio AS (
+    SELECT pa.id_producto, sum(GREATEST(0, e.cantidad - COALESCE(r.cantidad,0))) AS disponible
+    FROM existencia e JOIN producto_almacen pa USING(id_producto_almacen)
+    LEFT JOIN lote l USING(id_lote) LEFT JOIN reservas r USING(id_existencia)
+    WHERE l.fecha_caducidad IS NULL OR l.fecha_caducidad>=CURRENT_DATE
+    GROUP BY pa.id_producto),
+  armado AS (
+    SELECT pc.id_producto, count(*) AS componentes,
+      CASE WHEN bool_and(cp.activo) THEN min(floor(COALESCE(pr.disponible,0)/pc.cantidad)) ELSE 0 END AS disponible
+    FROM michoks_ext.producto_componente pc JOIN producto cp ON cp.id_producto=pc.id_componente
+    LEFT JOIN propio pr ON pr.id_producto=pc.id_componente
+    GROUP BY pc.id_producto),
+  estado AS (
+    SELECT p.activo,
+      COALESCE(p.activo AND COALESCE(c.publicado,TRUE) AND p.precio_base>0 AND pre.cantidad>0 AND btrim(pre.nombre)<>''
+        AND (COALESCE(c.tipo,'simple')='simple' OR a.componentes>0), FALSE) AS visible,
+      CASE WHEN c.modo_compuesto='armar_al_vender' THEN COALESCE(a.disponible,0) ELSE COALESCE(pr.disponible,0) END AS disponible
+    FROM producto p LEFT JOIN presentacion pre USING(id_presentacion)
+    LEFT JOIN michoks_ext.producto_config c ON c.id_producto=p.id_producto
+    LEFT JOIN propio pr ON pr.id_producto=p.id_producto
+    LEFT JOIN armado a ON a.id_producto=p.id_producto)
+  SELECT
+    (SELECT count(*) FROM estado WHERE visible AND disponible>=1)::int AS en_venta,
+    (SELECT count(*) FROM estado WHERE visible AND disponible<1)::int AS agotados,
+    (SELECT count(*) FROM estado WHERE activo AND NOT visible)::int AS ocultos,
+    (SELECT count(*) FROM estado WHERE NOT activo)::int AS inactivos,
     (SELECT count(DISTINCT e.id_lote) FROM existencia e JOIN lote l USING(id_lote) WHERE e.cantidad>0 AND l.fecha_caducidad<CURRENT_DATE)::int AS lotes_vencidos,
     (SELECT count(DISTINCT e.id_lote) FROM existencia e JOIN lote l USING(id_lote) WHERE e.cantidad>0 AND l.fecha_caducidad BETWEEN CURRENT_DATE AND CURRENT_DATE+30)::int AS lotes_por_vencer,
     (SELECT count(*) FROM pedido p JOIN estado_pedido s USING(id_estado_pedido) WHERE s.nombre IN ('Pendiente','Pagado'))::int AS pedidos_por_atender,
-    (SELECT count(*) FROM factura f JOIN estado_factura e USING(id_estado_factura) WHERE NOT e.es_anulado)::int AS facturas_vigentes`);
+    (SELECT count(*) FROM factura f JOIN estado_factura e USING(id_estado_factura) WHERE NOT e.es_anulado)::int AS facturas_vigentes`;
+
+export async function dashboard() {
+  const { rows: [row] } = await pool.query(DASHBOARD_SQL);
   return row;
 }
 

@@ -338,6 +338,14 @@ test('RDA 3: productos, lotes FEFO/FIFO, caducidad, Kardex, compuestos, pedidos 
   await t.test('resumen del panel y sesión revocable', async () => {
     const dash = (await get('/admin/resumen')).data;
     for (const k of ['en_venta', 'agotados', 'ocultos', 'lotes_vencidos', 'pedidos_por_atender']) assert.equal(typeof dash[k], 'number');
+    // La consulta por conjuntos debe dar lo mismo que las funciones de referencia evaluadas producto por producto.
+    const { rows: [ref] } = await pool.query(`SELECT
+      count(*) FILTER (WHERE michoks_ext.visible_en_tienda(id_producto) AND michoks_ext.disponible(id_producto)>=1)::int AS en_venta,
+      count(*) FILTER (WHERE michoks_ext.visible_en_tienda(id_producto) AND michoks_ext.disponible(id_producto)<1)::int AS agotados,
+      count(*) FILTER (WHERE activo AND NOT michoks_ext.visible_en_tienda(id_producto))::int AS ocultos,
+      count(*) FILTER (WHERE NOT activo)::int AS inactivos FROM michoks.producto`);
+    assert.deepEqual({ en_venta: dash.en_venta, agotados: dash.agotados, ocultos: dash.ocultos, inactivos: dash.inactivos }, ref);
+    assert.ok(dash.agotados > 0 && dash.en_venta > 0, 'el escenario de prueba cubre productos en venta y agotados');
     const { rows: [session] } = await pool.query(`SELECT s.id_sesion FROM sesion s JOIN usuario u USING(id_usuario) WHERE u.nombre_usuario=$1 AND s.revocada_en IS NULL ORDER BY s.id_sesion DESC LIMIT 1`, ['otro_' + s]);
     await post(`/admin/sesiones/${session.id_sesion}/revocacion`, {}, 200);
     await as(other, api.get(P + '/auth/me')).expect(401);
