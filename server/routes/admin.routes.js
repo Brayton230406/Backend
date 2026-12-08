@@ -23,6 +23,7 @@ api.get('/admin/pedidos/:id',rda3.orderDetail);
 api.post('/admin/pedidos/:id/transicion',rda3.transitionOrder);
 api.get('/admin/facturas',rda3.listInvoices);
 api.post('/admin/facturas/:id/anulacion',rda3.annulInvoice);
+api.get('/admin/compras',rda3.purchases);
 api.get('/admin/proveedores',rda3.suppliers);
 api.delete('/admin/proveedores/:id',rda3.removeSupplier);
 api.get('/admin/config/:table',rda3.configList);

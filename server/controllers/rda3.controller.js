@@ -117,6 +117,12 @@ export async function suppliers(req, res) {
   const { rows, total } = await catalogs.suppliers({ q: query(req, 'q'), estado, ...page(req) });
   ok(res, rows, 200, { total, ...page(req) });
 }
+export async function purchases(req, res) {
+  const estado = query(req, 'estado', 20);
+  if (estado && !['confirmada', 'parcial', 'recibida', 'borrador', 'anulada'].includes(estado)) throw new HttpError(422, 'Estado de compra inválido.');
+  const { rows, total } = await catalogs.purchases({ estado, q: query(req, 'q'), ...page(req) });
+  ok(res, rows, 200, { total, ...page(req) });
+}
 export async function removeSupplier(req, res) { ok(res, await catalogs.removeSupplier(id(req.params.id), actor(req))); }
 export async function configList(req, res) { ok(res, await catalogs.configList(req.params.table)); }
 export async function configCreate(req, res) { ok(res, await catalogs.configSave(req.params.table, null, req.body, actor(req)), 201); }

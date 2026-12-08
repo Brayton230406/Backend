@@ -342,4 +342,15 @@ test('RDA 3: productos, lotes FEFO/FIFO, caducidad, Kardex, compuestos, pedidos 
     await post(`/admin/sesiones/${session.id_sesion}/revocacion`, {}, 200);
     await as(other, api.get(P + '/auth/me')).expect(401);
   });
+
+  await t.test('compras con nombres de negocio y selector de todos los productos', async () => {
+    const purchases = await get('/admin/compras?limit=5');
+    assert.ok(purchases.meta.total >= 1);
+    const first = purchases.data[0];
+    assert.equal(typeof first.proveedor, 'string');
+    assert.ok(first.lineas.every(l => typeof l.producto === 'string' && 'recibido' in l && 'costo_unitario' in l));
+    const all = (await get('/admin/opciones/productos')).data;
+    assert.ok(all.some(o => o.tipo === 'compuesto') && all.some(o => o.tipo === 'simple'));
+    await get('/admin/compras?estado=inexistente', admin, 422);
+  });
 });

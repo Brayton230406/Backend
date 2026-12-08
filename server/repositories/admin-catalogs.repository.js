@@ -26,6 +26,9 @@ const optionQueries = {
   metodos_pago: `SELECT id_metodo_pago::text AS value, nombre AS label, activo FROM metodo_pago ORDER BY nombre`,
   transportistas: `SELECT id_transportista::text AS value, nombre AS label, activo FROM transportista ORDER BY nombre`,
   tipos_movimiento: `SELECT nombre AS value, nombre AS label, TRUE AS activo, signo FROM tipo_movimiento ORDER BY nombre`,
+  productos: `SELECT p.id_producto::text AS value, p.nombre || ' · ' || pr.nombre || ' · ' || p.sku AS label, p.activo,
+      COALESCE(c.tipo,'simple') AS tipo, c.modo_compuesto
+      FROM producto p JOIN presentacion pr USING(id_presentacion) LEFT JOIN michoks_ext.producto_config c ON c.id_producto=p.id_producto ORDER BY p.nombre`,
   productos_simples: `SELECT p.id_producto::text AS value, p.nombre || ' · ' || pr.nombre || ' · ' || p.sku AS label, p.activo
       FROM producto p JOIN presentacion pr USING(id_presentacion) LEFT JOIN michoks_ext.producto_config c ON c.id_producto=p.id_producto
       WHERE COALESCE(c.tipo,'simple')='simple' ORDER BY p.nombre`,
@@ -153,4 +156,21 @@ export async function dashboard() {
     (SELECT count(*) FROM pedido p JOIN estado_pedido s USING(id_estado_pedido) WHERE s.nombre IN ('Pendiente','Pagado'))::int AS pedidos_por_atender,
     (SELECT count(*) FROM factura f JOIN estado_factura e USING(id_estado_factura) WHERE NOT e.es_anulado)::int AS facturas_vigentes`);
   return row;
+}
+
+/** Compras con nombres de negocio y cantidades recibidas/pendientes por línea (para recibir órdenes y ver el costo en el Kardex). */
+export async function purchases({ estado, q, limit, offset }) {
+  const params = [estado || null, q ? '%' + q.toLowerCase().replace(/[\\%_]/g, '\\$&') + '%' : null];
+  const base = `SELECT c.id_compra::text, c.fecha, c.estado, pv.razon_social AS proveedor, pv.identificacion_fiscal,
+      COALESCE((SELECT sum(round(d.cantidad*d.costo_unitario,2)) FROM detalle_compra d WHERE d.id_compra=c.id_compra),0)::text AS total,
+      COALESCE((SELECT json_agg(json_build_object('id_detalle_compra',d.id_detalle_compra::text,'id_producto',d.id_producto::text,'producto',p.nombre,'sku',p.sku,
+          'cantidad',d.cantidad::float8,'costo_unitario',d.costo_unitario::text,
+          'recibido',COALESCE((SELECT sum(r.cantidad_recibida) FROM detalle_recepcion r WHERE r.id_detalle_compra=d.id_detalle_compra),0)::float8,
+          'requiere_caducidad',michoks_ext.requiere_caducidad(d.id_producto)) ORDER BY d.id_detalle_compra)
+        FROM detalle_compra d JOIN producto p USING(id_producto) WHERE d.id_compra=c.id_compra),'[]') AS lineas
+    FROM compra c JOIN proveedor pv USING(id_proveedor)
+    WHERE ($1::text IS NULL OR c.estado=$1) AND ($2::text IS NULL OR lower(pv.razon_social||' '||c.id_compra) LIKE $2 ESCAPE '\\')`;
+  const { rows } = await pool.query(`${base} ORDER BY c.id_compra DESC LIMIT $3 OFFSET $4`, [...params, limit, offset]);
+  const { rows: [{ total }] } = await pool.query(`SELECT count(*)::int AS total FROM (${base}) x`, params);
+  return { rows, total };
 }
