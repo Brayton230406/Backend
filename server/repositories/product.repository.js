@@ -3,7 +3,7 @@ import { occasionCategories } from '../models/catalog-occasions.js';
 const occasionNames = Object.values(occasionCategories);
 const category = `COALESCE((SELECT c.nombre FROM producto_categoria pc JOIN categoria c USING(id_categoria)
  WHERE pc.id_producto=p.id_producto AND c.nombre <> ALL($2::text[]) ORDER BY c.id_categoria LIMIT 1),'Otros')`;
-import { availableStockSql } from './available-stock.js';
+import { availableStockSql, visibleSql } from './available-stock.js';
 const select = `SELECT p.id_producto::text AS id,p.nombre AS name,p.precio_base::float8 AS price,
  ${category} AS category,pr.nombre AS size,pr.unidades_pack AS "packUnits",COALESCE(p.descripcion,'Sin descripción') AS description,
  COALESCE((SELECT i.ruta FROM imagen_producto i WHERE i.id_producto=p.id_producto ORDER BY i.orden LIMIT 1),'assets/michoks-logo.svg') AS image,
@@ -12,7 +12,7 @@ const select = `SELECT p.id_producto::text AS id,p.nombre AS name,p.precio_base:
  ${availableStockSql} AS stock
  FROM producto p JOIN presentacion pr USING(id_presentacion)`;
 export async function list({limit,offset,q,category:filterCategory,occasion,budget,sort}) {
-  const where = ` WHERE p.activo
+  const where = ` WHERE ${visibleSql}
     AND ($1::text IS NULL OR translate(lower(p.nombre || ' ' || p.sku || ' ' || ${category}), 'áéíóúüñ', 'aeiouun') LIKE $1 ESCAPE '\\')
     AND ($3::text IS NULL OR ${category}=$3)
     AND ($4::text IS NULL OR EXISTS(SELECT 1 FROM producto_categoria pc JOIN categoria c USING(id_categoria) WHERE pc.id_producto=p.id_producto AND c.nombre=$4))
@@ -28,7 +28,7 @@ export async function list({limit,offset,q,category:filterCategory,occasion,budg
 export async function categories(){
  const {rows}=await pool.query(`SELECT c.nombre AS name,count(DISTINCT p.id_producto)::int AS count
  FROM categoria c JOIN producto_categoria pc USING(id_categoria) JOIN producto p USING(id_producto)
- WHERE p.activo AND c.nombre <> ALL($1::text[]) GROUP BY c.id_categoria,c.nombre ORDER BY c.nombre`,[occasionNames]);
+ WHERE michoks_ext.visible_en_tienda(p.id_producto) AND c.nombre <> ALL($1::text[]) GROUP BY c.id_categoria,c.nombre ORDER BY c.nombre`,[occasionNames]);
  return rows;
 }
-export async function get(id) { return (await pool.query(select+' WHERE p.id_producto=$1 AND p.activo',[id,occasionNames])).rows[0]; }
+export async function get(id) { return (await pool.query(select+' WHERE p.id_producto=$1 AND '+visibleSql,[id,occasionNames])).rows[0]; }

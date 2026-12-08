@@ -2,12 +2,17 @@ import { pool, transaction } from '../config/db.js';
 import { lockCustomer, checkSnapshot } from './cart.repository.js';
 import { HttpError } from '../lib/http.js';
 import { invoiceInTransaction } from './operations.repository.js';
+import { reserveLine, idempotent, audit } from './inventory.core.js';
+import { assertTransition } from './workflow.rules.js';
 
 export async function branches() {
   return (await pool.query('SELECT id_almacen,nombre,direccion FROM almacen ORDER BY nombre')).rows;
 }
 export async function create(customer, input) {
-  return transaction(async db => {
+  return transaction(db => idempotent(db, input.clave, 'pedido', input.actor, () => createInTransaction(db, customer, input)));
+}
+async function createInTransaction(db, customer, input) {
+  {
     // Serializa checkout y sincronización del carrito del mismo cliente.
     await lockCustomer(db, customer);
     if (input.desde_carrito) await checkSnapshot(db, customer, input.items);
@@ -20,25 +25,11 @@ export async function create(customer, input) {
     }
     const {rows:[order]}=await db.query('INSERT INTO pedido(id_cliente,id_direccion,id_estado_pedido,modalidad_entrega,observacion) VALUES($1,$2,$3,$4,$5) RETURNING *',[customer,address,states[0].id_estado_pedido,input.modalidad_entrega,input.observacion || null]);
     for (const item of input.items) {
-      const {rows:[product]}=await db.query('SELECT * FROM producto WHERE id_producto=$1 AND activo FOR UPDATE',[item.id_producto]);
-      if (!product) throw new HttpError(422,'Producto inexistente o inactivo.');
+      const {rows:[product]}=await db.query('SELECT * FROM producto p WHERE id_producto=$1 AND michoks_ext.visible_en_tienda(p.id_producto) FOR UPDATE',[item.id_producto]);
+      if (!product) throw new HttpError(422,'Uno de los productos ya no está disponible en la tienda.');
       const {rows:[line]}=await db.query('INSERT INTO detalle_pedido(id_pedido,id_producto,cantidad,precio_unitario) VALUES($1,$2,$3,$4) RETURNING id_detalle_pedido',[order.id_pedido,item.id_producto,item.cantidad,product.precio_base]);
-      // Bloqueo de existencias evita sobreventa entre clientes concurrentes.
-      const {rows:stock}=await db.query(`SELECT e.* FROM existencia e JOIN producto_almacen pa USING(id_producto_almacen) LEFT JOIN lote l USING(id_lote)
-        WHERE pa.id_producto=$1 AND (l.fecha_caducidad IS NULL OR l.fecha_caducidad>=CURRENT_DATE) ORDER BY CASE WHEN NOT EXISTS (SELECT 1 FROM michoks_archivo.producto_configuracion c WHERE c.id_producto=pa.id_producto AND c.rotacion='FIFO') THEN l.fecha_caducidad END NULLS LAST,
-        (SELECT min(m.fecha) FROM movimiento_inventario m JOIN tipo_movimiento t USING(id_tipo_movimiento)
-          WHERE m.id_existencia=e.id_existencia AND t.signo=1) NULLS LAST,e.id_existencia FOR UPDATE OF e`,[item.id_producto]);
-      let pending=String(item.cantidad);
-      for (const entry of stock) {
-        const {rows:[allocation]}=await db.query(`SELECT LEAST($1::numeric,GREATEST($2::numeric-COALESCE(sum(cantidad),0),0)) AS take
-          FROM reserva_inventario WHERE id_existencia=$3 AND activa AND (vence_en IS NULL OR vence_en>now())`,[pending,entry.cantidad,entry.id_existencia]);
-        if(Number(allocation.take)>0) {
-          await db.query('INSERT INTO reserva_inventario(id_existencia,id_detalle_pedido,cantidad) VALUES($1,$2,$3)',[entry.id_existencia,line.id_detalle_pedido,allocation.take]);
-          pending=(await db.query('SELECT $1::numeric-$2::numeric AS remaining',[pending,allocation.take])).rows[0].remaining;
-        }
-        if(Number(pending)===0)break;
-      }
-      if (pending>0) throw new HttpError(409,`Stock insuficiente para ${product.nombre}.`);
+      // Reserva por lote según FEFO/FIFO; los compuestos que se arman al vender reservan sus componentes.
+      await reserveLine(db,item.id_producto,item.cantidad,line.id_detalle_pedido);
     }
     if(input.billing){
       let destination='A domicilio';
@@ -62,8 +53,9 @@ export async function create(customer, input) {
     }
     await db.query('INSERT INTO historial_pedido(id_pedido,id_estado_pedido,observacion) VALUES($1,$2,$3)',[order.id_pedido,order.id_estado_pedido,'Pedido registrado desde la tienda']);
     await db.query("UPDATE carrito SET estado='convertido' WHERE id_cliente=$1 AND estado='activo'",[customer]);
+    await audit(db,{user:input.actor,action:'crear',entity:'pedido',id:order.id_pedido,detail:{lineas:input.items.length}});
     return order;
-  });
+  }
 }
 export async function list(customer) {
   return (await pool.query(`SELECT p.*,s.nombre AS estado,
@@ -82,20 +74,41 @@ export async function detail(customer,id,admin=false) {
   order.historial=(await pool.query('SELECT h.*,e.nombre AS estado FROM historial_pedido h JOIN estado_pedido e USING(id_estado_pedido) WHERE id_pedido=$1 ORDER BY fecha',[id])).rows;
   return order;
 }
-export async function cancel(customer,id) {
+export async function cancel(customer,id,actor=null,motivo='Cancelado por el cliente') {
   return transaction(async db => {
     const {rows:[order]}=await db.query('SELECT p.*, e.nombre AS estado, e.es_anulado FROM pedido p JOIN estado_pedido e USING(id_estado_pedido) WHERE p.id_pedido=$1 AND p.id_cliente=$2 FOR UPDATE OF p',[id,customer]);
     if (!order) throw new HttpError(404,'Pedido no encontrado.');
     if (order.es_anulado) return {id_pedido:id};
-    if (order.estado !== 'Pendiente') throw new HttpError(409,'Solo se pueden cancelar pedidos pendientes.');
-    if ((await db.query('SELECT 1 FROM pago WHERE id_pedido=$1 UNION ALL SELECT 1 FROM factura WHERE id_pedido=$1 UNION ALL SELECT 1 FROM envio WHERE id_pedido=$1',[id])).rowCount) throw new HttpError(409,'Contacta con la tienda: este pedido ya tiene pagos, factura o envío.');
-    const {rows:[state]}=await db.query("SELECT id_estado_pedido FROM estado_pedido WHERE nombre='Anulado' AND es_anulado");
-    if (!state) throw new HttpError(409,'Falta configurar el estado Anulado.');
-    await db.query('UPDATE pedido SET id_estado_pedido=$1 WHERE id_pedido=$2',[state.id_estado_pedido,id]);
-    await db.query('UPDATE reserva_inventario SET activa=false WHERE id_detalle_pedido IN(SELECT id_detalle_pedido FROM detalle_pedido WHERE id_pedido=$1)',[id]);
-    await db.query("INSERT INTO historial_pedido(id_pedido,id_estado_pedido,observacion) VALUES($1,$2,'Cancelado por el cliente')",[id,state.id_estado_pedido]);
-    return {id_pedido:id};
+    await assertTransition(db,'pedido',order.estado,'Anulado',['cliente'],motivo);
+    if ((await db.query('SELECT 1 FROM pago WHERE id_pedido=$1 UNION ALL SELECT 1 FROM envio WHERE id_pedido=$1',[id])).rowCount) throw new HttpError(409,'Contacta con la tienda: este pedido ya tiene pagos o envío.');
+    return annulOrder(db,{id_pedido:id,actor,motivo,observacion:'Cancelado por el cliente'});
   });
+}
+
+/** Anula un pedido sin envío: libera reservas, anula su factura vigente y deja rastro del actor y el motivo. */
+export async function annulOrder(db,{id_pedido,actor,motivo,observacion}) {
+  const {rows:[state]}=await db.query("SELECT id_estado_pedido FROM estado_pedido WHERE nombre='Anulado' AND es_anulado");
+  if (!state) throw new HttpError(409,'Falta configurar el estado Anulado.');
+  const {rows:[bill]}=await db.query(`SELECT f.id_factura FROM factura f JOIN estado_factura e USING(id_estado_factura)
+    WHERE f.id_pedido=$1 AND NOT e.es_anulado FOR UPDATE OF f`,[id_pedido]);
+  if (bill) await creditNoteForInvoice(db,bill.id_factura,motivo);
+  await db.query('UPDATE pedido SET id_estado_pedido=$1 WHERE id_pedido=$2',[state.id_estado_pedido,id_pedido]);
+  const released=await db.query('UPDATE reserva_inventario SET activa=false WHERE activa AND id_detalle_pedido IN(SELECT id_detalle_pedido FROM detalle_pedido WHERE id_pedido=$1)',[id_pedido]);
+  await db.query('INSERT INTO historial_pedido(id_pedido,id_estado_pedido,observacion) VALUES($1,$2,$3)',[id_pedido,state.id_estado_pedido,(observacion || 'Pedido anulado')+' · Motivo: '+motivo]);
+  await audit(db,{user:actor,action:'anular',entity:'pedido',id:id_pedido,reason:motivo,detail:{reservas_liberadas:released.rowCount,factura_anulada:bill?.id_factura || null}});
+  return {id_pedido,estado:'Anulado',reservas_liberadas:released.rowCount,factura_anulada:bill?.id_factura || null};
+}
+
+/** Emite una nota de crédito por el total y deja la factura en estado Anulada (no se borra). */
+export async function creditNoteForInvoice(db,invoiceId,motivo) {
+  const {rows:[bill]}=await db.query('SELECT * FROM factura WHERE id_factura=$1',[invoiceId]);
+  const {rows:[voided]}=await db.query("INSERT INTO estado_factura(nombre,es_anulado) VALUES('Anulada',true) ON CONFLICT(nombre) DO UPDATE SET nombre=EXCLUDED.nombre RETURNING *");
+  if(!voided.es_anulado) throw new HttpError(409,'El estado Anulada debe estar marcado como anulado.');
+  const {rows:[note]}=await db.query('INSERT INTO nota_credito(id_factura,numero,motivo,total) VALUES($1,$2,$3,$4) RETURNING *',[bill.id_factura,'NC-'+bill.numero,motivo,bill.total]);
+  await db.query(`INSERT INTO detalle_nota_credito(id_nota_credito,id_detalle_factura,cantidad,importe)
+    SELECT $1,id_detalle_factura,cantidad,total_linea FROM detalle_factura WHERE id_factura=$2 AND total_linea>0`,[note.id_nota_credito,bill.id_factura]);
+  await db.query('UPDATE factura SET id_estado_factura=$1 WHERE id_factura=$2',[voided.id_estado_factura,bill.id_factura]);
+  return note;
 }
 
 export async function updatePaidOrders(db, orderId = null) {

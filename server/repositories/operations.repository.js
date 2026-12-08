@@ -1,23 +1,19 @@
-import { movementUpdatesStock } from '../models/inventory.model.js';
-import { pool, transaction } from '../config/db.js';
+import { pool, transaction, businessToday } from '../config/db.js';
 import { HttpError } from '../lib/http.js';
+import { assertTransition } from './workflow.rules.js';
+import { recordMovement, ensureStock, upsertLot, expectedReservation, audit, toDate } from './inventory.core.js';
 const fail=message=>{throw new HttpError(409,message);};
 async function orderLock(db,id){
  const {rows:[order]}=await db.query('SELECT p.*,s.es_anulado FROM pedido p JOIN estado_pedido s USING(id_estado_pedido) WHERE p.id_pedido=$1 FOR UPDATE OF p',[id]);
  if(!order || order.es_anulado)fail('El pedido no existe o está anulado.');
  return order;
 }
-async function movementType(db,name,sign){
- const {rows:[row]}=await db.query('INSERT INTO tipo_movimiento(nombre,signo) VALUES($1,$2) ON CONFLICT(nombre) DO UPDATE SET nombre=EXCLUDED.nombre RETURNING *',[name,sign]);
- if(row.signo!==sign)fail('El signo del tipo de movimiento no corresponde a la operación.');
- return row.id_tipo_movimiento;
-}
 export async function invoice(input){
  return transaction(db=>invoiceInTransaction(db,input));
 }
 export async function invoiceInTransaction(db,input){
   const order=await orderLock(db,input.id_pedido);
-  if((await db.query('SELECT 1 FROM factura WHERE id_pedido=$1',[input.id_pedido])).rowCount)fail('El pedido ya tiene factura.');
+  if((await db.query('SELECT 1 FROM factura f JOIN estado_factura e USING(id_estado_factura) WHERE f.id_pedido=$1 AND NOT e.es_anulado',[input.id_pedido])).rowCount)fail('El pedido ya tiene una factura vigente.');
   if((await db.query('SELECT 1 FROM pedido_cupon WHERE id_pedido=$1',[input.id_pedido])).rowCount)fail('Este pedido tiene descuentos: completa su facturación con el desglose correspondiente en administración.');
   const {rows:[billing]}=await db.query('SELECT * FROM datos_facturacion WHERE id_datos_facturacion=$1 AND id_cliente=$2',[input.id_datos_facturacion,order.id_cliente]);
   if(!billing)fail('Los datos de facturación no pertenecen al cliente del pedido.');
@@ -37,7 +33,9 @@ export async function invoiceInTransaction(db,input){
   return (await db.query(`UPDATE factura f SET subtotal=t.base,impuesto=t.impuesto,total=t.total FROM (SELECT sum(base_imponible) AS base,sum(impuesto) AS impuesto,sum(total_linea) AS total FROM detalle_factura WHERE id_factura=$1) t WHERE f.id_factura=$1 RETURNING f.*`,[bill.id_factura])).rows[0];
 }
 export async function payment(input){
- return transaction(async db=>{
+ return transaction(db=>paymentInTransaction(db,input));
+}
+export async function paymentInTransaction(db,input){
   const {rows:[bill]}=await db.query('SELECT f.*,e.es_anulado FROM factura f JOIN estado_factura e USING(id_estado_factura) WHERE id_factura=$1 FOR UPDATE OF f',[input.id_factura]);
   if(!bill || bill.es_anulado)fail('Factura inexistente o anulada.');
   await orderLock(db,bill.id_pedido);
@@ -49,23 +47,27 @@ export async function payment(input){
   if(!state.es_confirmado)fail('El estado de pago Confirmado está mal configurado.');
   const {rows:[payment]}=await db.query('INSERT INTO pago(id_pedido,id_metodo_pago,id_estado_pago,importe,moneda,referencia_externa) VALUES($1,$2,$3,$4,$5,$6) RETURNING *',[bill.id_pedido,input.id_metodo_pago,state.id_estado_pago,input.importe,bill.moneda,input.referencia]);
   await db.query('INSERT INTO aplicacion_pago_factura(id_pago,id_factura,importe_aplicado) VALUES($1,$2,$3)',[payment.id_pago,bill.id_factura,input.importe]);
+  // Al cubrir el total, el pedido pendiente pasa a Pagado y queda en el historial con el responsable.
+  const {rows:[settled]}=await db.query(`SELECT f.total<=COALESCE((SELECT sum(a.importe_aplicado) FROM aplicacion_pago_factura a JOIN pago p USING(id_pago) JOIN estado_pago e USING(id_estado_pago) WHERE a.id_factura=f.id_factura AND e.es_confirmado),0) AS paid FROM factura f WHERE id_factura=$1`,[bill.id_factura]);
+  const {rows:[current]}=await db.query('SELECT s.nombre FROM pedido p JOIN estado_pedido s USING(id_estado_pedido) WHERE p.id_pedido=$1',[bill.id_pedido]);
+  if(settled.paid && current.nombre==='Pendiente'){
+   const {rows:[paid]}=await db.query("INSERT INTO estado_pedido(nombre) VALUES('Pagado') ON CONFLICT(nombre) DO UPDATE SET nombre=EXCLUDED.nombre RETURNING id_estado_pedido");
+   await db.query('UPDATE pedido SET id_estado_pedido=$1 WHERE id_pedido=$2',[paid.id_estado_pedido,bill.id_pedido]);
+   await db.query('INSERT INTO historial_pedido(id_pedido,id_estado_pedido,observacion) VALUES($1,$2,$3)',[bill.id_pedido,paid.id_estado_pedido,'Pago confirmado · '+(input.referencia || 'sin referencia')]);
+  }
+  await audit(db,{user:input.actor,action:'registrar_pago',entity:'factura',id:bill.id_factura,detail:{importe:input.importe,id_pago:payment.id_pago}});
   return payment;
- });
-}
-async function stockAt(db, placement, location, product, lot) {
-  if(lot && !(await db.query('SELECT 1 FROM lote WHERE id_lote=$1 AND id_producto=$2 FOR SHARE',[lot,product])).rowCount)
-    fail('El lote debe pertenecer al producto.');
-  const conflict=lot ? '(id_producto_almacen,id_ubicacion,id_lote) WHERE id_lote IS NOT NULL' : '(id_producto_almacen,id_ubicacion) WHERE id_lote IS NULL';
-  return (await db.query(`INSERT INTO existencia(id_producto_almacen,id_ubicacion,id_lote,cantidad)
-    VALUES($1,$2,$3,0) ON CONFLICT ${conflict} DO UPDATE SET id_ubicacion=EXCLUDED.id_ubicacion RETURNING *`,[placement,location,lot || null])).rows[0];
 }
 export async function kardex(product,offset) {
   return (await pool.query(`SELECT m.id_movimiento_inventario,m.fecha,m.referencia,m.cantidad*t.signo AS unidades,
     t.nombre AS movimiento,l.codigo_lote,l.fecha_caducidad,u.codigo AS ubicacion,
-    d.costo_unitario, dr.cantidad_recibida*d.costo_unitario AS costo_entrada
+    d.costo_unitario, dr.cantidad_recibida*d.costo_unitario AS costo_entrada,
+    md.saldo_producto AS saldo, mo.nombre AS motivo, md.observacion, us.nombre AS responsable, md.fecha_efectiva
     FROM movimiento_inventario m JOIN tipo_movimiento t USING(id_tipo_movimiento)
     JOIN existencia e USING(id_existencia) JOIN producto_almacen pa USING(id_producto_almacen)
     JOIN ubicacion u USING(id_ubicacion) LEFT JOIN lote l USING(id_lote)
+    LEFT JOIN michoks_ext.movimiento_detalle md USING(id_movimiento_inventario)
+    LEFT JOIN michoks_ext.motivo_ajuste mo USING(id_motivo_ajuste) LEFT JOIN usuario us ON us.id_usuario=md.id_usuario
     LEFT JOIN recepcion_compra rc ON m.referencia='Recepción #'||rc.id_recepcion_compra AND t.nombre='Entrada por compra'
     LEFT JOIN detalle_compra d ON d.id_compra=rc.id_compra AND d.id_producto=pa.id_producto
     LEFT JOIN detalle_recepcion dr ON dr.id_recepcion_compra=rc.id_recepcion_compra AND dr.id_detalle_compra=d.id_detalle_compra
@@ -80,19 +82,32 @@ async function receiveInTransaction(db,input){
   const {rows:[location]}=await db.query('SELECT * FROM ubicacion WHERE id_ubicacion=$1',[input.id_ubicacion]);
   if(!location)fail('Ubicación inexistente.');
   const {rows:[receipt]}=await db.query('INSERT INTO recepcion_compra(id_compra,id_almacen,referencia) VALUES($1,$2,$3) RETURNING *',[purchase.id_compra,location.id_almacen,input.referencia]);
-  const type=await movementType(db,'Entrada por compra',1);
   for(const item of input.items){
-   const {rows:[line]}=await db.query(`SELECT d.*,d.cantidad-COALESCE((SELECT sum(r.cantidad_recibida) FROM detalle_recepcion r WHERE r.id_detalle_compra=d.id_detalle_compra),0) AS pendiente FROM detalle_compra d WHERE id_detalle_compra=$1 AND id_compra=$2`,[item.id_detalle_compra,purchase.id_compra]);
+   const {rows:[line]}=await db.query(`SELECT d.*,p.nombre,michoks_ext.requiere_caducidad(d.id_producto) AS requiere_caducidad,d.cantidad-COALESCE((SELECT sum(r.cantidad_recibida) FROM detalle_recepcion r WHERE r.id_detalle_compra=d.id_detalle_compra),0) AS pendiente FROM detalle_compra d JOIN producto p USING(id_producto) WHERE id_detalle_compra=$1 AND id_compra=$2`,[item.id_detalle_compra,purchase.id_compra]);
    if(!line)fail('Detalle ajeno a la compra.');
-   if(!(await db.query('SELECT $1::numeric <= $2::numeric AS valid',[item.cantidad,line.pendiente])).rows[0].valid)fail('La recepción supera la cantidad pendiente.');
+   if(Number(item.cantidad)>Number(line.pendiente))fail('La recepción supera la cantidad pendiente.');
    await db.query('SELECT id_producto FROM producto WHERE id_producto=$1 FOR UPDATE',[line.id_producto]);
-   const {rows:[pa]}=await db.query('INSERT INTO producto_almacen(id_producto,id_almacen) VALUES($1,$2) ON CONFLICT(id_producto,id_almacen) DO UPDATE SET id_producto=EXCLUDED.id_producto RETURNING id_producto_almacen',[line.id_producto,location.id_almacen]);
-   const stock=await stockAt(db,pa.id_producto_almacen,location.id_ubicacion,line.id_producto,item.id_lote);
-   if (!await movementUpdatesStock(db)) await db.query('UPDATE existencia SET cantidad=cantidad+$1::numeric WHERE id_existencia=$2',[item.cantidad,stock.id_existencia]);
+   let lot=item.id_lote;
+   if(!lot && item.lote) lot=(await upsertLot(db,line.id_producto,{...item.lote,id_proveedor:purchase.id_proveedor})).id_lote;
+   if(line.requiere_caducidad){
+    if(!lot) throw new HttpError(422,`${line.nombre} requiere lote con fecha de caducidad.`);
+    const {rows:[l]}=await db.query('SELECT fecha_caducidad FROM lote WHERE id_lote=$1',[lot]);
+    if(!l?.fecha_caducidad) throw new HttpError(422,`El lote de ${line.nombre} debe tener fecha de caducidad.`);
+   }
+   if(lot){
+    const {rows:[l]}=await db.query('SELECT fecha_caducidad FROM lote WHERE id_lote=$1 AND id_producto=$2',[lot,line.id_producto]);
+    if(!l) fail('El lote debe pertenecer al producto.');
+    if(l.fecha_caducidad && toDate(l.fecha_caducidad)<businessToday()) fail('No se puede ingresar un lote ya vencido.');
+    await db.query('INSERT INTO michoks_ext.lote_detalle(id_lote,id_proveedor) VALUES($1,$2) ON CONFLICT(id_lote) DO NOTHING',[lot,purchase.id_proveedor]);
+   }
+   const stock=await ensureStock(db,line.id_producto,location.id_ubicacion,lot);
    await db.query('INSERT INTO detalle_recepcion(id_recepcion_compra,id_detalle_compra,cantidad_recibida) VALUES($1,$2,$3)',[receipt.id_recepcion_compra,line.id_detalle_compra,item.cantidad]);
-   await db.query('INSERT INTO movimiento_inventario(id_existencia,id_tipo_movimiento,cantidad,referencia) VALUES($1,$2,$3,$4)',[stock.id_existencia,type,item.cantidad,'Recepción #'+receipt.id_recepcion_compra]);
+   await recordMovement(db,{id_existencia:stock.id_existencia,tipo:'Entrada por compra',signo:1,cantidad:item.cantidad,
+     referencia:'Recepción #'+receipt.id_recepcion_compra,actor:input.actor,documento_tipo:'recepcion',documento_id:receipt.id_recepcion_compra,
+     observacion:'Compra #'+purchase.id_compra+' · costo unitario USD '+line.costo_unitario});
   }
   await db.query(`UPDATE compra SET estado=CASE WHEN EXISTS(SELECT 1 FROM detalle_compra d WHERE id_compra=$1 AND d.cantidad>COALESCE((SELECT sum(r.cantidad_recibida) FROM detalle_recepcion r WHERE r.id_detalle_compra=d.id_detalle_compra),0)) THEN 'parcial' ELSE 'recibida' END WHERE id_compra=$1`,[purchase.id_compra]);
+  await audit(db,{user:input.actor,action:'recibir_compra',entity:'compra',id:purchase.id_compra,detail:{recepcion:receipt.id_recepcion_compra}});
   return receipt;
 }
 export function purchaseReceived(input) {
@@ -103,6 +118,8 @@ export async function purchaseReceivedInTransaction(db,input) {
   await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[reference]);
   const previous = await db.query('SELECT * FROM recepcion_compra WHERE referencia=$1',[reference]);
   if (previous.rowCount) return previous.rows[0];
+  const previousOrder = await db.query("SELECT a.detalle->>'id_compra' AS id FROM michoks_ext.auditoria a WHERE a.accion='orden_compra' AND a.id_entidad=$1",[input.solicitud]);
+  if (previousOrder.rowCount) return (await db.query('SELECT * FROM compra WHERE id_compra=$1',[previousOrder.rows[0].id])).rows[0];
   const supplier = await db.query('SELECT 1 FROM proveedor WHERE id_proveedor=$1 AND activo FOR SHARE',[input.id_proveedor]);
   if (!supplier.rowCount) fail('Selecciona un proveedor activo.');
   const {rows:[purchase]} = await db.query("INSERT INTO compra(id_proveedor,estado) VALUES($1,'confirmada') RETURNING id_compra",[input.id_proveedor]);
@@ -113,20 +130,27 @@ export async function purchaseReceivedInTransaction(db,input) {
    const factor = line.unidadesPorCompra ?? 1;
    if (factor > 1 && product.rows[0].unidades_pack > 1)
     fail('Para desglosar paquetes, selecciona el producto que se vende por unidad.');
-   if (input.id_ubicacion && factor > 1 && !line.id_lote) fail('Selecciona el lote de las unidades recibidas.');
+   if (input.id_ubicacion && factor > 1 && !line.id_lote && !line.lote) fail('Selecciona el lote de las unidades recibidas.');
    const {rows:[{unitCost}]} = await db.query('SELECT ($1::numeric/$2)::numeric(16,2) AS "unitCost"',[line.costo,String(factor)]);
    await db.query(`INSERT INTO producto_proveedor(id_proveedor,id_producto,costo) VALUES($1,$2,$3)
     ON CONFLICT(id_proveedor,id_producto) DO UPDATE SET costo=EXCLUDED.costo`,[input.id_proveedor,line.id_producto,unitCost]);
    const {rows:[detail]} = await db.query(`INSERT INTO detalle_compra(id_compra,id_producto,cantidad,costo_unitario)
     VALUES($1,$2,$3,$4) RETURNING id_detalle_compra`,[purchase.id_compra,line.id_producto,line.cantidad,unitCost]);
-   items.push({...detail,cantidad:line.cantidad,id_lote:line.id_lote});
+   items.push({...detail,cantidad:line.cantidad,id_lote:line.id_lote,lote:line.lote});
   }
-  if (!input.id_ubicacion) return purchase;
-  return receiveInTransaction(db,{...purchase,id_ubicacion:input.id_ubicacion,referencia:reference,items});
+  if (!input.id_ubicacion) {
+   await audit(db,{user:input.actor,action:'orden_compra',entity:'compra',id:input.solicitud,detail:{id_compra:purchase.id_compra}});
+   return purchase;
+  }
+  return receiveInTransaction(db,{...purchase,id_ubicacion:input.id_ubicacion,referencia:reference,items,actor:input.actor});
 }
 export async function dispatch(input){
- return transaction(async db=>{
+ return transaction(db=>dispatchInTransaction(db,input));
+}
+export async function dispatchInTransaction(db,input){
   const order=await orderLock(db,input.id_pedido);
+  const {rows:[current]}=await db.query('SELECT nombre FROM estado_pedido WHERE id_estado_pedido=$1',[order.id_estado_pedido]);
+  await assertTransition(db,'pedido',current.nombre,'Despachado',['administrador']);
   if((await db.query('SELECT 1 FROM envio WHERE id_pedido=$1',[order.id_pedido])).rowCount)fail('El pedido ya tiene un envío.');
   if(!(await db.query('SELECT 1 FROM transportista WHERE id_transportista=$1 AND activo',[input.id_transportista])).rowCount)fail('Transportista inexistente o inactivo.');
   let address,tariff;
@@ -141,19 +165,17 @@ export async function dispatch(input){
   await db.query('INSERT INTO historial_envio(id_envio,id_estado_envio,observacion) VALUES($1,$2,$3)',[shipment.id_envio,state.id_estado_envio,'Despacho con salida de inventario']);
   const {rows:lines}=await db.query('SELECT * FROM detalle_pedido WHERE id_pedido=$1 ORDER BY id_producto',[order.id_pedido]);
   if(!lines.length)fail('Pedido sin detalles.');
-  const type=await movementType(db,'Salida por venta',-1);
   for(const line of lines){
    await db.query('SELECT id_producto FROM producto WHERE id_producto=$1 FOR UPDATE',[line.id_producto]);
-   const {rows:reservations}=await db.query(`SELECT r.* FROM reserva_inventario r JOIN existencia e USING(id_existencia) LEFT JOIN lote l USING(id_lote) WHERE (l.fecha_caducidad IS NULL OR l.fecha_caducidad>=CURRENT_DATE) AND id_detalle_pedido=$1 AND r.activa AND (r.vence_en IS NULL OR r.vence_en>now()) ORDER BY e.id_existencia FOR UPDATE OF e,r`,[line.id_detalle_pedido]);
-   if(!(await db.query('SELECT COALESCE(sum(cantidad),0)=$1::numeric AS valid FROM reserva_inventario WHERE id_reserva_inventario=ANY($2::bigint[])',[line.cantidad,reservations.map(r=>r.id_reserva_inventario)])).rows[0].valid)fail('Reservas insuficientes para completar el despacho.');
+   const {rows:reservations}=await db.query(`SELECT r.*,pa.id_producto AS id_componente FROM reserva_inventario r JOIN existencia e USING(id_existencia) JOIN producto_almacen pa USING(id_producto_almacen) LEFT JOIN lote l USING(id_lote) WHERE (l.fecha_caducidad IS NULL OR l.fecha_caducidad>=CURRENT_DATE) AND id_detalle_pedido=$1 AND r.activa AND (r.vence_en IS NULL OR r.vence_en>now()) ORDER BY e.id_existencia FOR UPDATE OF e,r`,[line.id_detalle_pedido]);
+   const expected=await expectedReservation(db,line.id_producto,line.cantidad);
+   const reserved=reservations.reduce((sum,r)=>sum+Math.round(Number(r.cantidad)*1000),0)/1000;
+   if(reserved!==expected)fail('Reservas insuficientes para completar el despacho. Revisa si algún lote reservado venció.');
    for(const r of reservations){
-    const automatic = await movementUpdatesStock(db);
-    const changed = automatic
-      ? await db.query('SELECT id_existencia FROM existencia WHERE id_existencia=$2 AND cantidad>=$1::numeric',[r.cantidad,r.id_existencia])
-      : await db.query('UPDATE existencia SET cantidad=cantidad-$1::numeric WHERE id_existencia=$2 AND cantidad>=$1::numeric',[r.cantidad,r.id_existencia]);
-    if(!changed.rowCount)fail('Existencias insuficientes.');
     await db.query('UPDATE reserva_inventario SET activa=false WHERE id_reserva_inventario=$1',[r.id_reserva_inventario]);
-    await db.query('INSERT INTO movimiento_inventario(id_existencia,id_tipo_movimiento,cantidad,referencia) VALUES($1,$2,$3,$4)',[r.id_existencia,type,r.cantidad,'Pedido #'+order.id_pedido]);
+    await recordMovement(db,{id_existencia:r.id_existencia,tipo:'Salida por venta',signo:-1,cantidad:r.cantidad,referencia:'Pedido #'+order.id_pedido,
+      actor:input.actor,documento_tipo:'pedido',documento_id:order.id_pedido,
+      observacion:String(r.id_componente)!==String(line.id_producto)?'Componente de producto compuesto vendido en el pedido':null});
    }
   }
   if(tariff){
@@ -165,17 +187,21 @@ export async function dispatch(input){
     await db.query('INSERT INTO asignacion_delivery(id_delivery,id_repartidor,id_vehiculo) VALUES($1,$2,$3)',[delivery.id_delivery,input.id_repartidor,input.id_vehiculo]);
    }
   }
+  await audit(db,{user:input.actor,action:'despachar',entity:'pedido',id:order.id_pedido});
   const {rows:[orderState]}=await db.query("INSERT INTO estado_pedido(nombre) VALUES('Despachado') ON CONFLICT(nombre) DO UPDATE SET nombre=EXCLUDED.nombre RETURNING id_estado_pedido");
   await db.query('UPDATE pedido SET id_estado_pedido=$1 WHERE id_pedido=$2',[orderState.id_estado_pedido,order.id_pedido]);
   await db.query("INSERT INTO historial_pedido(id_pedido,id_estado_pedido,observacion) VALUES($1,$2,'Pedido despachado')",[order.id_pedido,orderState.id_estado_pedido]);
   return shipment;
- });
 }
 export async function delivered(input){
- return transaction(async db=>{
+ return transaction(db=>deliveredInTransaction(db,input));
+}
+export async function deliveredInTransaction(db,input){
   const {rows:[shipment]}=await db.query('SELECT e.*,s.es_final FROM envio e JOIN estado_envio s USING(id_estado_envio) WHERE id_envio=$1 FOR UPDATE OF e',[input.id_envio]);
   if(!shipment || shipment.es_final)fail('Envío inexistente o finalizado.');
-  await orderLock(db,shipment.id_pedido);
+  const deliveredOrder=await orderLock(db,shipment.id_pedido);
+  const {rows:[current]}=await db.query('SELECT nombre FROM estado_pedido WHERE id_estado_pedido=$1',[deliveredOrder.id_estado_pedido]);
+  await assertTransition(db,'pedido',current.nombre,'Entregado',['administrador']);
   const {rows:[state]}=await db.query("INSERT INTO estado_envio(nombre,es_entregado,es_final) VALUES('Entregado',true,true) ON CONFLICT(nombre) DO UPDATE SET nombre=EXCLUDED.nombre RETURNING *");
   if(!state.es_entregado || !state.es_final)fail('El estado Entregado está mal configurado.');
   await db.query('UPDATE envio SET id_estado_envio=$1 WHERE id_envio=$2',[state.id_estado_envio,shipment.id_envio]);
@@ -189,24 +215,19 @@ export async function delivered(input){
   const {rows:[orderState]}=await db.query("INSERT INTO estado_pedido(nombre) VALUES('Entregado') ON CONFLICT(nombre) DO UPDATE SET nombre=EXCLUDED.nombre RETURNING id_estado_pedido");
   await db.query('UPDATE pedido SET id_estado_pedido=$1 WHERE id_pedido=$2',[orderState.id_estado_pedido,shipment.id_pedido]);
   await db.query('INSERT INTO historial_pedido(id_pedido,id_estado_pedido,observacion) VALUES($1,$2,$3)',[shipment.id_pedido,orderState.id_estado_pedido,input.observacion]);
+  await audit(db,{user:input.actor,action:'entregar',entity:'pedido',id:shipment.id_pedido});
   return {id_envio:shipment.id_envio,estado:'Entregado'};
- });
 }
 
 export function countStock(input) {
   return transaction(db=>recordCount(db,input));
 }
-export async function recordCount(db,{ id_producto, id_ubicacion, cantidad, referencia, id_lote, caducidad, initial=false }) {
+export async function recordCount(db,{ id_producto, id_ubicacion, cantidad, referencia, id_lote, caducidad, initial=false, actor, observacion }) {
     const product = await db.query('SELECT 1 FROM producto WHERE id_producto=$1 AND (activo OR $2) FOR UPDATE', [id_producto,initial]);
     if (!product.rowCount) throw new HttpError(404, 'Producto activo no encontrado.');
-    const { rows: [location] } = await db.query('SELECT id_almacen FROM ubicacion WHERE id_ubicacion=$1', [id_ubicacion]);
-    if (!location) throw new HttpError(404, 'Ubicación no encontrada.');
-    const { rows: [placement] } = await db.query(`INSERT INTO producto_almacen(id_producto,id_almacen)
-      VALUES ($1,$2) ON CONFLICT(id_producto,id_almacen) DO UPDATE SET id_producto=EXCLUDED.id_producto
-      RETURNING id_producto_almacen`, [id_producto, location.id_almacen]);
-    const stock=await stockAt(db,placement.id_producto_almacen,id_ubicacion,id_producto,id_lote);
-    if(caducidad && !(await db.query('SELECT 1 FROM lote WHERE id_lote=$1 AND fecha_caducidad<CURRENT_DATE',[id_lote])).rowCount)
-      fail('La baja requiere un lote con fecha de caducidad anterior a hoy.');
+    const stock=await ensureStock(db,id_producto,id_ubicacion,id_lote);
+    if(caducidad && !(await db.query('SELECT 1 FROM lote WHERE id_lote=$1 AND fecha_caducidad<=CURRENT_DATE',[id_lote])).rowCount)
+      fail('La baja requiere un lote con fecha de caducidad igual o anterior a hoy.');
     const { rows: [adjustment] } = await db.query(`SELECT ($1::numeric-$2::numeric)::text AS diferencia,
       $1::numeric >= COALESCE(sum(cantidad),0) AS permite_reservas
       FROM reserva_inventario WHERE id_existencia=$3 AND activa AND (vence_en IS NULL OR vence_en>now())`,
@@ -216,10 +237,10 @@ export async function recordCount(db,{ id_producto, id_ubicacion, cantidad, refe
     if(caducidad && difference>0) fail('La baja solo puede reducir existencias.');
     if (difference) {
       const sign = Math.sign(difference);
-      const type = await movementType(db, caducidad ? 'Salida por caducidad' : sign > 0 ? 'Ajuste de conteo: entrada' : 'Ajuste de conteo: salida', sign);
-      if (!await movementUpdatesStock(db)) await db.query('UPDATE existencia SET cantidad=$1 WHERE id_existencia=$2', [cantidad, stock.id_existencia]);
-      await db.query(`INSERT INTO movimiento_inventario(id_existencia,id_tipo_movimiento,cantidad,referencia)
-        VALUES ($1,$2,abs($3::numeric),$4)`, [stock.id_existencia, type, adjustment.diferencia, referencia]);
+      await recordMovement(db,{id_existencia:stock.id_existencia,
+        tipo:caducidad ? 'Salida por caducidad' : initial ? 'Stock inicial' : sign > 0 ? 'Ajuste de conteo: entrada' : 'Ajuste de conteo: salida',
+        signo:sign,cantidad:Math.abs(difference),referencia,actor,observacion:observacion || referencia,
+        motivo:caducidad ? 'CADUCIDAD' : initial ? null : 'CONTEO',documento_tipo:'conteo'});
     }
     return { id_existencia: stock.id_existencia, cantidad };
 }
@@ -237,10 +258,10 @@ export async function createStockLocation({ almacen, direccion, codigo }) {
 }
 
 export async function setRotation(product,rotacion) {
- const {rows:[row]} = await pool.query(`INSERT INTO michoks_archivo.producto_configuracion(id_producto,rotacion)
+ const {rows:[row]} = await pool.query(`INSERT INTO michoks_ext.producto_config(id_producto,politica_salida)
    SELECT id_producto,$2 FROM producto WHERE id_producto=$1
-   ON CONFLICT(id_producto) DO UPDATE SET rotacion=EXCLUDED.rotacion
-   RETURNING rotacion`,[product,rotacion]);
+   ON CONFLICT(id_producto) DO UPDATE SET politica_salida=EXCLUDED.politica_salida,actualizado_en=now()
+   RETURNING politica_salida AS rotacion`,[product,rotacion]);
  if (!row) throw new HttpError(404,'Producto inexistente.');
  return row;
 }

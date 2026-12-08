@@ -6,7 +6,9 @@ export async function create(req,res) {
   const customer = req.user.roles.includes('administrador') && b.id_cliente ? id(b.id_cliente) : req.user.id_cliente;
   if (!customer) throw new HttpError(422, 'Indica el cliente para registrar el pedido.');
   if (!['retiro','delivery','coordinar'].includes(b.modalidad_entrega)) throw new HttpError(422,'Modalidad de entrega inválida.');
-  const input={items:items(b.items),desde_carrito:b.desde_carrito === true,modalidad_entrega:b.modalidad_entrega,observacion:b.observacion ? text(b.observacion,'Observación',1000) : null};
+  const key=req.get('Idempotency-Key');
+  if(key && !/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(key)) throw new HttpError(422,'Clave de solicitud inválida.');
+  const input={clave:key || null,actor:req.user.id_usuario,items:items(b.items),desde_carrito:b.desde_carrito === true,modalidad_entrega:b.modalidad_entrega,observacion:b.observacion ? text(b.observacion,'Observación',1000) : null};
   if (b.modalidad_entrega==='delivery') { input.direccion=text(b.direccion,'Dirección',300); input.ciudad=text(b.ciudad,'Ciudad',100); }
   if (b.facturacion || b.modalidad_entrega==='delivery' || b.metodo_pago) {
     const f=b.facturacion || {};
@@ -20,7 +22,7 @@ export async function create(req,res) {
 }
 export async function list(req,res) { ok(res,await orders.list(req.user.id_cliente)); }
 export async function detail(req,res) { ok(res,await orders.detail(req.user.id_cliente,id(req.params.id),req.user.roles.includes('administrador'))); }
-export async function cancel(req,res) { ok(res,await orders.cancel(req.user.id_cliente,id(req.params.id))); }
+export async function cancel(req,res) { const motivo=req.body?.motivo ? text(req.body.motivo,'Motivo',300) : 'Cancelado por el cliente'; ok(res,await orders.cancel(req.user.id_cliente,id(req.params.id),req.user.id_usuario,motivo)); }
 export async function getCart(req,res) { ok(res,await cart.get(req.user.id_cliente)); }
 function cartItems(value) {
   return Array.isArray(value) && !value.length ? [] : items(value);
