@@ -4,6 +4,7 @@ const constraintFields={
   uq_proveedor_identificacion:['identificacion_fiscal','Ya existe un proveedor con esta identificación fiscal.'],
   uq_categoria_nombre:['nombre','Ya existe una categoría con este nombre.'],
   uq_marca_nombre:['nombre','Ya existe una marca con este nombre.'],
+  ck_marca_pais:['pais_origen','Elige el país (código de 2 letras, ej. EC).'],
   uq_presentacion_definicion:['nombre','Ya existe una presentación igual (nombre, unidad, cantidad y empaque).'],
   uq_lote_producto_codigo:['codigo_lote','Este producto ya tiene un lote con ese código.'],
   uq_factura_numero:['numero','Ya existe una factura con ese número.'],
