@@ -23,6 +23,6 @@ app.use('/api',(req,res,next)=>{res.set('Cache-Control','no-store');next();});
 app.get('/', (_req, res) => res.redirect(302, '/api/v1'));
 app.use('/api/v1',api);
 app.use('/api',api);
-app.use('/api',(req,res)=>{throw new HttpError(404,'Ruta de API no encontrada.');});
-app.use((req,res)=>{throw new HttpError(404,'Ruta no encontrada.');});
+app.use('/api',(_req,_res)=>{throw new HttpError(404,'Ruta de API no encontrada.');});
+app.use((_req,_res)=>{throw new HttpError(404,'Ruta no encontrada.');});
 app.use(errorHandler);

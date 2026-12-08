@@ -13,8 +13,10 @@
     "db:init": "node --env-file-if-exists=.env server/scripts/init-db.js",
     "db:import-catalog": "node --env-file-if-exists=.env server/scripts/import-catalog.js",
     "db:demo": "node --env-file-if-exists=.env server/scripts/seed-demo-inventory.js",
+    "db:demo-rda3": "node --env-file-if-exists=.env server/scripts/seed-rda3-demo.js",
     "admin:create": "node --env-file-if-exists=.env server/scripts/create-admin.js",
-    "test": "node --test server/tests/*.test.js",
+    "test": "node --env-file-if-exists=.env --test --test-concurrency=1 server/tests/*.test.js",
+    "lint": "eslint server",
     "db:load-test": "node --env-file-if-exists=.env server/scripts/generate-load-products.js",
     "db:migrate": "prisma migrate deploy",
     "db:seed": "prisma db seed",
@@ -33,6 +35,9 @@
     "vue": "^3.5.0"
   },
   "devDependencies": {
+    "@eslint/js": "^9.39.5",
+    "eslint": "^9.39.5",
+    "globals": "^17.15.0",
     "supertest": "^7.1.0"
   },
   "overrides": {
