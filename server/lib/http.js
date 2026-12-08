@@ -1,5 +1,5 @@
 export class HttpError extends Error {
-  constructor(status, message) { super(message); this.status = status; }
+  constructor(status, message, fields) { super(message); this.status = status; if (fields) this.fields = fields; }
 }
 export function ok(res, data, status = 200, meta) { return res.status(status).json({ status: 'success', data, ...(meta ? { meta } : {}) }); }
 export function text(value, name, max = 180) {

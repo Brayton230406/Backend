@@ -7,7 +7,16 @@ import { HttpError } from '../lib/http.js';
 // Nombres SQL siempre tomados de la lista cerrada del esquema adjunto.
 const quote = value => '"'+value+'"';
 const hidden = new Set(['password_hash','token_hash','token_invitado']);
-const readonly = new Set(['sesion']);
+// Registros operativos y contables emitidos: se consultan aquí y se modifican solo con operaciones trazables
+// (ajuste compensatorio, anulación con nota de crédito, revocación de sesión).
+const readonly = new Set(['sesion','movimiento_inventario','existencia','reserva_inventario','factura','detalle_factura',
+  'detalle_factura_impuesto','nota_credito','detalle_nota_credito','aplicacion_pago_factura','pago','reembolso','historial_pedido']);
+const readonlyReason = {
+  sesion:'Las sesiones se gestionan mediante autenticación o la acción Revocar sesión.',
+  movimiento_inventario:'El Kardex no se edita: registra un ajuste o una corrección compensatoria.',
+  existencia:'Las existencias cambian solo con compras, ajustes, armado o despachos.',
+  reserva_inventario:'Las reservas se crean y liberan con los pedidos.',
+};
 export function metadata() {
   return Object.entries(schema).map(([name,t])=>({name,...t,columns:t.columns.filter(c=>!hidden.has(c.name)),readonly:readonly.has(name)}));
 }
@@ -43,7 +52,7 @@ export async function get(name,key) {
 }
 export async function write(name,operation,key,input) {
   const t=table(name);
-  if (readonly.has(name)) throw new HttpError(403,'Las sesiones se gestionan mediante autenticación.');
+  if (readonly.has(name)) throw new HttpError(403,readonlyReason[name] || 'Los registros contables emitidos se corrigen con su flujo de anulación.');
   if (name==='usuario' && operation==='create') throw new HttpError(422,'Crea usuarios mediante el registro para generar su contraseña.');
   if (!input || typeof input!=='object' || Array.isArray(input)) throw new HttpError(422,'Objeto de datos inválido.');
   let supplier;
