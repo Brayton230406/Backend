@@ -11,6 +11,8 @@ api.get('/', (_req,res) => ok(res, {
   rutas: { salud: '/api/v1/salud', productos: '/api/v1/productos', categorias: '/api/v1/productos/categorias', sesion: '/api/v1/auth/me', pedidos: '/api/v1/pedidos', administracion: '/api/v1/admin/esquema' },
 }));
 api.get('/salud', health);
+// Devuelve al cliente su propia IP tal como la ve la API: sirve para comprobar TRUST_PROXY en el despliegue.
+api.get('/salud/ip', (req, res) => res.set('Cache-Control', 'no-store').json({ status: 'ok', data: { ip: req.ip } }));
 api.use(products);
 api.use(auth);
 api.use(orders);
