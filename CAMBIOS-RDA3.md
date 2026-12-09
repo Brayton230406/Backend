@@ -36,6 +36,15 @@ npm test        # 33/33 con PostgreSQL de pruebas (DATABASE_URL en .env)
 
 Incluyen: FEFO de Coca-Cola, FIFO de whisky, caja Zhumir x12 en ambos modos, costo en entradas y salidas del Kardex, país de origen con error por campo y equivalencia del Resumen.
 
+## Ajustes finales a la rúbrica (9 de diciembre de 2026)
+
+- **Sesión y JWT de 8 h**, configurable con `SESSION_HOURS`.
+- **CSP estricta** `default-src 'none'`: la API solo entrega JSON, así que se quitó `'unsafe-eval'`.
+- **`/salud/ip`** ahora responde con el formato `{status, data}`.
+- **Dependencia `vue` eliminada:** estaba sin uso.
+- **README técnico completo**, con tabla de endpoints, variables, MVC, OWASP, pruebas y despliegue, más `.env.example`. ESLint corre ahora en el CI.
+- **Pruebas:** 33/33.
+
 ## Despliegue
 
 Render despliega la rama `main` (servicio `michoks-web`). Al arrancar ejecuta `server/scripts/railway-init.js`, que aplica la migración. Las credenciales viven en variables de entorno de Render (`DATABASE_URL`, `JWT_SECRET`, `CORS_ORIGIN`), nunca en el repositorio.
