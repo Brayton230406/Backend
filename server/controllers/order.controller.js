@@ -1,6 +1,7 @@
 import * as orders from '../models/order.model.js';
 import * as cart from '../models/cart.model.js';
 import { ok, items, id, text, HttpError } from '../lib/http.js';
+import { invoiceDocument } from '../repositories/invoice-document.repository.js';
 export async function create(req,res) {
   const b=req.body || {};
   const customer = req.user.roles.includes('administrador') && b.id_cliente ? id(b.id_cliente) : req.user.id_cliente;
@@ -44,3 +45,6 @@ export async function listAll(req, res) {
 export async function branches(req,res){ok(res,await orders.branches());}
 
 export async function simulatePayment(req,res){ok(res,await orders.simulatePayment(req.user.id_cliente,id(req.params.id),req.user.id_usuario));}
+
+/** Factura del propio pedido del cliente, disponible cuando está pagada. */
+export async function invoice(req,res){ok(res,await invoiceDocument({id_pedido:id(req.params.id),customer:req.user.id_cliente}));}

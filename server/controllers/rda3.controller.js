@@ -6,6 +6,7 @@ import * as products from '../repositories/admin-products.repository.js';
 import * as inventory from '../repositories/admin-inventory.repository.js';
 import * as orders from '../repositories/admin-orders.repository.js';
 import * as catalogs from '../repositories/admin-catalogs.repository.js';
+import { invoiceDocument } from '../repositories/invoice-document.repository.js';
 
 const uuid = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 function key(req) {
@@ -106,6 +107,8 @@ export async function listInvoices(req, res) {
   const { rows, total } = await orders.listInvoices({ estado, q: query(req, 'q'), ...page(req) });
   ok(res, rows, 200, { total, ...page(req) });
 }
+/** Factura para ver e imprimir; solo cuando está pagada por completo. */
+export async function invoice(req, res) { ok(res, await invoiceDocument({ id_factura: id(req.params.id) })); }
 export async function annulInvoice(req, res) {
   ok(res, await orders.annulInvoice(id(req.params.id), { clave: key(req), motivo: observation(req.body?.motivo, 'motivo') }, actor(req)));
 }

@@ -78,6 +78,15 @@ Se encontraron al recorrer producción como administrador y cliente.
 - **El detalle del pedido** incluye lo pagado de la factura.
 - **Pruebas:** 34/34, con la integración ampliada: entrega, pago aplicado y reparación de un pago antiguo.
 
+## Factura en HTML (9 de diciembre de 2026)
+
+- **Endpoints:**
+  - `GET /pedidos/:id/factura` para el cliente, solo sobre sus propios pedidos;
+  - `GET /admin/facturas/:id` para administración.
+- **Contenido de la factura:** datos fiscales congelados, líneas con base e IVA y los componentes de las cajas, entrega, pagos aplicados y nota de crédito.
+- **Disponibilidad:** solo cuando la factura está pagada por completo. Si no lo está, responde `409` con «La factura se podrá ver cuando el pedido esté pagado.».
+- **Pruebas:** la integración se amplió con la factura pagada, la factura sin pagar y la factura inexistente.
+
 ## Despliegue
 
 Render despliega la rama `main` (servicio `michoks-web`). Al arrancar ejecuta `server/scripts/railway-init.js`, que aplica la migración. Las credenciales viven en variables de entorno de Render (`DATABASE_URL`, `JWT_SECRET`, `CORS_ORIGIN`), nunca en el repositorio.

@@ -99,6 +99,12 @@ test('flujo MVC real con PostgreSQL: permisos, CRUD, checkout atómico y cancela
  const homeDetail=(await auth(api.get('/api/v1/pedidos/'+homeOrder.body.data.id_pedido))).body.data;
  assert.equal(homeDetail.factura.entrega,'3.00');assert.equal(homeDetail.factura.total,'17.38');assert.equal(homeDetail.factura.pagado,'17.38');
  assert.equal(Number(homeDetail.factura.total),Number(homeDetail.factura.subtotal)+Number(homeDetail.factura.impuesto));
+ // Factura para ver e imprimir (cliente y administración): solo pagada, con líneas, IVA, entrega y pagos.
+ const doc=(await auth(api.get('/api/v1/pedidos/'+homeOrder.body.data.id_pedido+'/factura'))).body.data;
+ assert.equal(doc.numero,'WEB-'+homeOrder.body.data.id_pedido);assert.equal(doc.entrega,'3.00');assert.equal(doc.pagado,doc.total);
+ assert.equal(doc.lineas.length,1);assert.equal(doc.lineas[0].tasa,'0.1500');assert.equal(doc.pagos.length,1);assert.equal(doc.direccion_entrega,'Calle Prueba 123');
+ assert.equal((await auth(api.get('/api/v1/admin/facturas/'+doc.id_factura))).body.data.numero,doc.numero);
+ assert.equal((await auth(api.get('/api/v1/pedidos/999999999/factura'))).status,404);
  // Un pago simulado antiguo (no confirmado y sin aplicar) se repara al arrancar: se aplica a la factura y el pedido pasa a Pagado.
  const legacy=await auth(api.post('/api/v1/pedidos')).send({modalidad_entrega:'retiro',sucursal:location.id_almacen,metodo_pago:'tarjeta',facturacion:{nombre:'Cliente QA',documento:'QA12345',direccion:'Quito',email:'qa@example.test'},items:[{id_producto:product.id_producto,cantidad:1}]});assert.equal(legacy.status,201);
  const legacyId=legacy.body.data.id_pedido;
@@ -107,6 +113,7 @@ test('flujo MVC real con PostgreSQL: permisos, CRUD, checkout atómico y cancela
  const {rows:[oldMethod]}=await pool.query("INSERT INTO metodo_pago(nombre) VALUES('Simulación') ON CONFLICT(nombre) DO UPDATE SET nombre=EXCLUDED.nombre RETURNING id_metodo_pago");
  await pool.query('INSERT INTO pago(id_pedido,id_metodo_pago,id_estado_pago,importe,referencia_externa) VALUES($1,$2,$3,$4,$5)',[legacyId,oldMethod.id_metodo_pago,oldState.id_estado_pago,'14.38','SIM-'+legacyId]);
  assert.equal((await auth(api.get('/api/v1/pedidos/'+legacyId))).body.data.factura.pagado,'0');
+ const unpaid=await auth(api.get('/api/v1/pedidos/'+legacyId+'/factura'));assert.equal(unpaid.status,409);assert.match(unpaid.body.error.message,/pagado/);
  assert.ok(await transaction(db=>settleSimulatedPayments(db))>=1);
  assert.equal(await transaction(db=>settleSimulatedPayments(db)),0);
  const repaired=(await auth(api.get('/api/v1/pedidos/'+legacyId))).body.data;
