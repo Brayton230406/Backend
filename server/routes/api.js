@@ -12,7 +12,8 @@ api.get('/', (_req,res) => ok(res, {
 }));
 api.get('/salud', health);
 // Devuelve al cliente su propia IP tal como la ve la API: sirve para comprobar TRUST_PROXY en el despliegue.
-api.get('/salud/ip', (req, res) => res.set('Cache-Control', 'no-store').json({ status: 'ok', data: { ip: req.ip } }));
+// También devuelve la cadena X-Forwarded-For de esa misma petición (sus saltos por los proxies), para medir cuántos hay.
+api.get('/salud/ip', (req, res) => res.set('Cache-Control', 'no-store').json({ status: 'ok', data: { ip: req.ip, cadena: (req.get('x-forwarded-for') || '').split(',').map(v => v.trim()).filter(Boolean), socket: req.socket.remoteAddress } }));
 api.use(products);
 api.use(auth);
 api.use(orders);
