@@ -1,7 +1,7 @@
 import { pool, transaction } from '../config/db.js';
 import { lockCustomer, checkSnapshot } from './cart.repository.js';
 import { HttpError } from '../lib/http.js';
-import { invoiceInTransaction } from './operations.repository.js';
+import { invoiceInTransaction, paymentInTransaction, DELIVERY_FEE_CENTS } from './operations.repository.js';
 import { reserveLine, idempotent, audit } from './inventory.core.js';
 import { assertTransition } from './workflow.rules.js';
 
@@ -45,8 +45,9 @@ async function createInTransaction(db, customer, input) {
       const {rows:[tax]}=await db.query(`INSERT INTO impuesto(nombre,tasa,vigente_desde) VALUES('IVA tienda 15%',0.15,DATE '2026-01-01')
         ON CONFLICT(nombre,vigente_desde) DO UPDATE SET tasa=EXCLUDED.tasa RETURNING id_impuesto`);
       const bill=await invoiceInTransaction(db,{id_pedido:order.id_pedido,id_datos_facturacion:billing.id_datos_facturacion,numero:'WEB-'+order.id_pedido,impuestos:[tax.id_impuesto]});
-      const shipping=input.modalidad_entrega==='delivery'?300:0;
-      order.total=(Math.round(Number(bill.total)*100)+shipping)/100;
+      // La factura ya incluye la entrega: su total es exactamente lo que paga el cliente.
+      const shipping=input.modalidad_entrega==='delivery'?DELIVERY_FEE_CENTS:0;
+      order.total=Number(bill.total);
 
       await db.query('INSERT INTO historial_pedido(id_pedido,id_estado_pedido,observacion) VALUES($1,$2,$3)',[order.id_pedido,order.id_estado_pedido,
         destination+' · '+input.method+' · Entrega USD '+(shipping/100).toFixed(2)+' · Total USD '+order.total.toFixed(2)+' · Pago pendiente']);
@@ -67,7 +68,10 @@ export async function list(customer) {
 export async function detail(customer,id,admin=false) {
   const {rows:[order]}=await pool.query('SELECT * FROM pedido WHERE id_pedido=$1 AND (id_cliente=$2 OR $3::boolean)',[id,customer,admin]);
   if (!order) throw new HttpError(404,'Pedido no encontrado.');
-  order.factura=(await pool.query(`SELECT f.*,e.nombre AS estado FROM factura f JOIN estado_factura e USING(id_estado_factura)
+  order.factura=(await pool.query(`SELECT f.*,e.nombre AS estado,fe.importe AS entrega,
+      COALESCE((SELECT sum(a.importe_aplicado) FROM aplicacion_pago_factura a JOIN pago g USING(id_pago) JOIN estado_pago ep USING(id_estado_pago)
+        WHERE a.id_factura=f.id_factura AND ep.es_confirmado),0)::text AS pagado
+    FROM factura f JOIN estado_factura e USING(id_estado_factura) LEFT JOIN michoks_ext.factura_entrega fe USING(id_factura)
     WHERE f.id_pedido=$1 ORDER BY f.id_factura DESC LIMIT 1`,[id])).rows[0];
   if(order.factura) order.factura.lineas=(await pool.query('SELECT descripcion,cantidad,precio_unitario,total_linea,id_detalle_factura FROM detalle_factura WHERE id_factura=$1 ORDER BY id_detalle_factura',[order.factura.id_factura])).rows;
   order.detalles=(await pool.query('SELECT d.*,p.nombre FROM detalle_pedido d JOIN producto p USING(id_producto) WHERE id_pedido=$1',[id])).rows;
@@ -111,21 +115,44 @@ export async function creditNoteForInvoice(db,invoiceId,motivo) {
   return note;
 }
 
-export async function updatePaidOrders(db, orderId = null) {
-  const {rows:[paid]} = await db.query(`INSERT INTO estado_pedido(nombre) VALUES('Pagado')
+/**
+ * Repara una sola vez los pagos simulados antiguos: antes quedaban como 'Simulado' (no confirmado) y sin
+ * aplicarse a la factura, así que el pedido decía Pagado y la factura $0,00. Ahora se confirman, se aplican
+ * hasta el saldo de la factura vigente y, si el pedido seguía Pendiente, pasa a Pagado. Idempotente.
+ */
+export async function settleSimulatedPayments(db) {
+  const {rows:[confirmed]}=await db.query("INSERT INTO estado_pago(nombre,es_confirmado) VALUES('Confirmado',true) ON CONFLICT(nombre) DO UPDATE SET nombre=EXCLUDED.nombre RETURNING id_estado_pago,es_confirmado");
+  if(!confirmed.es_confirmado) return 0;
+  const {rows}=await db.query(`SELECT g.id_pago,g.id_pedido,g.importe,f.id_factura,
+      f.total-COALESCE((SELECT sum(a.importe_aplicado) FROM aplicacion_pago_factura a JOIN pago x USING(id_pago) JOIN estado_pago y USING(id_estado_pago)
+        WHERE a.id_factura=f.id_factura AND y.es_confirmado),0) AS saldo
+    FROM pago g JOIN estado_pago e USING(id_estado_pago)
+    JOIN factura f ON f.id_pedido=g.id_pedido JOIN estado_factura ef ON ef.id_estado_factura=f.id_estado_factura AND NOT ef.es_anulado
+    WHERE NOT e.es_confirmado AND g.referencia_externa='SIM-'||g.id_pedido
+      AND NOT EXISTS (SELECT 1 FROM aplicacion_pago_factura a WHERE a.id_pago=g.id_pago)
+    FOR UPDATE OF g`);
+  for(const row of rows){
+    await db.query('UPDATE pago SET id_estado_pago=$1 WHERE id_pago=$2',[confirmed.id_estado_pago,row.id_pago]);
+    const applied=Math.min(Number(row.importe),Number(row.saldo));
+    if(applied>0) await db.query('INSERT INTO aplicacion_pago_factura(id_pago,id_factura,importe_aplicado) VALUES($1,$2,$3)',[row.id_pago,row.id_factura,applied.toFixed(2)]);
+  }
+  const {rows:[paid]}=await db.query(`INSERT INTO estado_pedido(nombre) VALUES('Pagado')
     ON CONFLICT(nombre) DO UPDATE SET nombre=EXCLUDED.nombre RETURNING id_estado_pedido`);
   await db.query(`WITH updated AS (
     UPDATE pedido p SET id_estado_pedido=$1 FROM estado_pedido previous
     WHERE previous.id_estado_pedido=p.id_estado_pedido AND previous.nombre='Pendiente'
-      AND ($2::bigint IS NULL OR p.id_pedido=$2)
-      AND EXISTS (SELECT 1 FROM pago g JOIN estado_pago e USING(id_estado_pago)
-        WHERE g.id_pedido=p.id_pedido AND e.nombre='Simulado' AND g.referencia_externa='SIM-'||p.id_pedido)
+      AND p.id_pedido=ANY($2::bigint[])
     RETURNING p.id_pedido
   ) INSERT INTO historial_pedido(id_pedido,id_estado_pedido,observacion)
-    SELECT id_pedido,$1,'Pago simulado registrado' FROM updated`,[paid.id_estado_pedido, orderId]);
+    SELECT id_pedido,$1,'Pago simulado registrado' FROM updated`,[paid.id_estado_pedido,rows.map(r=>r.id_pedido)]);
+  return rows.length;
 }
 
-export function simulatePayment(customer,id){
+/**
+ * Pago con tarjeta simulado desde la tienda: se registra como pago confirmado y se aplica a la factura
+ * con la misma regla que el pago de administración, así el pedido pasa a Pagado y la factura queda saldada.
+ */
+export function simulatePayment(customer,id,actor=null){
   return transaction(async db=>{
     const {rows:[order]}=await db.query(`SELECT p.modalidad_entrega,s.es_anulado FROM pedido p JOIN estado_pedido s USING(id_estado_pedido)
       WHERE p.id_cliente=$1 AND p.id_pedido=$2 FOR UPDATE OF p`,[customer,id]);
@@ -134,14 +161,12 @@ export function simulatePayment(customer,id){
     const reference='SIM-'+id;
     const existing=await db.query('SELECT * FROM pago WHERE referencia_externa=$1 AND id_pedido=$2',[reference,id]);
     if(existing.rowCount) return existing.rows[0];
-    const {rows:[bill]}=await db.query('SELECT f.total FROM factura f JOIN estado_factura e USING(id_estado_factura) WHERE id_pedido=$1 AND NOT e.es_anulado',[id]);
+    const {rows:[bill]}=await db.query(`SELECT f.id_factura,f.total-COALESCE((SELECT sum(a.importe_aplicado) FROM aplicacion_pago_factura a JOIN pago g USING(id_pago)
+        JOIN estado_pago ep USING(id_estado_pago) WHERE a.id_factura=f.id_factura AND ep.es_confirmado),0) AS saldo
+      FROM factura f JOIN estado_factura e USING(id_estado_factura) WHERE f.id_pedido=$1 AND NOT e.es_anulado`,[id]);
     if(!bill) throw new HttpError(409,'El pedido necesita una factura vigente.');
-    if((await db.query('SELECT 1 FROM pago WHERE id_pedido=$1',[id])).rowCount) throw new HttpError(409,'El pedido ya tiene un pago registrado.');
+    if(Number(bill.saldo)<=0) throw new HttpError(409,'El pedido ya tiene un pago registrado.');
     const {rows:[method]}=await db.query("INSERT INTO metodo_pago(nombre) VALUES('Simulación') ON CONFLICT(nombre) DO UPDATE SET nombre=EXCLUDED.nombre RETURNING id_metodo_pago");
-    const {rows:[state]}=await db.query("INSERT INTO estado_pago(nombre,es_confirmado) VALUES('Simulado',false) ON CONFLICT(nombre) DO UPDATE SET nombre=EXCLUDED.nombre RETURNING id_estado_pago");
-    const payment = (await db.query(`INSERT INTO pago(id_pedido,id_metodo_pago,id_estado_pago,importe,referencia_externa) VALUES($1,$2,$3,$4::numeric+$5::numeric,$6) RETURNING *`,
-      [id,method.id_metodo_pago,state.id_estado_pago,bill.total,order.modalidad_entrega==='delivery'?3:0,reference])).rows[0];
-    await updatePaidOrders(db,id);
-    return payment;
+    return paymentInTransaction(db,{id_factura:bill.id_factura,id_metodo_pago:method.id_metodo_pago,importe:bill.saldo,referencia:reference,actor});
   });
 }

@@ -8,6 +8,8 @@ async function orderLock(db,id){
  if(!order || order.es_anulado)fail('El pedido no existe o está anulado.');
  return order;
 }
+/** Tarifa única de entrega a domicilio (centavos), la misma que muestra el checkout. */
+export const DELIVERY_FEE_CENTS=300;
 export async function invoice(input){
  return transaction(db=>invoiceInTransaction(db,input));
 }
@@ -30,7 +32,12 @@ export async function invoiceInTransaction(db,input){
    for(const tax of taxes)await db.query('INSERT INTO detalle_factura_impuesto(id_detalle_factura,id_impuesto,base_imponible,tasa_aplicada,importe) VALUES($1,$2,$3,$4,round($3::numeric*$4::numeric,2))',[detail.id_detalle_factura,tax.id_impuesto,line.base,tax.tasa]);
    await db.query(`UPDATE detalle_factura d SET impuesto=t.importe,total_linea=d.base_imponible+t.importe FROM (SELECT COALESCE(sum(importe),0) AS importe FROM detalle_factura_impuesto WHERE id_detalle_factura=$1) t WHERE d.id_detalle_factura=$1`,[detail.id_detalle_factura]);
   }
-  return (await db.query(`UPDATE factura f SET subtotal=t.base,impuesto=t.impuesto,total=t.total FROM (SELECT sum(base_imponible) AS base,sum(impuesto) AS impuesto,sum(total_linea) AS total FROM detalle_factura WHERE id_factura=$1) t WHERE f.id_factura=$1 RETURNING f.*`,[bill.id_factura])).rows[0];
+  // La entrega a domicilio va en la misma factura que se cobra: se suma a la base y al total, sin IVA adicional.
+  const shipping=order.modalidad_entrega==='delivery'?DELIVERY_FEE_CENTS/100:0;
+  if(shipping>0)await db.query('INSERT INTO michoks_ext.factura_entrega(id_factura,importe) VALUES($1,$2)',[bill.id_factura,shipping]);
+  const saved=(await db.query(`UPDATE factura f SET subtotal=t.base+$2::numeric,impuesto=t.impuesto,total=t.total+$2::numeric FROM (SELECT sum(base_imponible) AS base,sum(impuesto) AS impuesto,sum(total_linea) AS total FROM detalle_factura WHERE id_factura=$1) t WHERE f.id_factura=$1 RETURNING f.*`,[bill.id_factura,shipping])).rows[0];
+  saved.entrega=shipping?shipping.toFixed(2):null;
+  return saved;
 }
 export async function payment(input){
  return transaction(db=>paymentInTransaction(db,input));

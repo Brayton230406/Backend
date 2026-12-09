@@ -60,6 +60,24 @@ Incluyen: FEFO de Coca-Cola, FIFO de whisky, caja Zhumir x12 en ambos modos, cos
 - **Opciones de ubicaciones:** muestran «Almacén · descripción (código)».
 - **Pruebas:** 34/34 · ESLint 0.
 
+## Pagos con tarjeta y entrega en la factura (9 de diciembre de 2026)
+
+Se encontraron al recorrer producción como administrador y cliente.
+
+- **Entrega dentro de la factura:**
+  - migración aditiva e idempotente `20261210000000_entrega_factura`, que crea `michoks_ext.factura_entrega`;
+  - las facturas de pedidos a domicilio suman USD 3,00 al subtotal y al total, sin IVA adicional, igual que en el checkout. Antes la factura quedaba USD 3,00 por debajo de lo cobrado;
+  - las facturas ya emitidas no se modifican;
+  - pedidos y facturas exponen el campo `entrega`.
+- **Pago con tarjeta simulado:**
+  - `POST /pedidos/:id/pago-simulado` ahora registra un pago confirmado y lo aplica a la factura, con la misma regla que el pago de administración;
+  - antes el pedido pasaba a Pagado pero la factura mostraba Pagado $0,00, y al anularlo no se registraba reembolso.
+- **Reparación de pagos antiguos:**
+  - `settleSimulatedPayments` corrige al arrancar los pagos simulados antiguos: los confirma, los aplica hasta el saldo de la factura vigente y pasa a Pagado los pedidos que siguen Pendiente;
+  - reemplaza a `updatePaidOrders` y es idempotente.
+- **El detalle del pedido** incluye lo pagado de la factura.
+- **Pruebas:** 34/34, con la integración ampliada: entrega, pago aplicado y reparación de un pago antiguo.
+
 ## Despliegue
 
 Render despliega la rama `main` (servicio `michoks-web`). Al arrancar ejecuta `server/scripts/railway-init.js`, que aplica la migración. Las credenciales viven en variables de entorno de Render (`DATABASE_URL`, `JWT_SECRET`, `CORS_ORIGIN`), nunca en el repositorio.

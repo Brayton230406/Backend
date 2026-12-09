@@ -43,4 +43,4 @@ export async function listAll(req, res) {
 
 export async function branches(req,res){ok(res,await orders.branches());}
 
-export async function simulatePayment(req,res){ok(res,await orders.simulatePayment(req.user.id_cliente,id(req.params.id)));}
+export async function simulatePayment(req,res){ok(res,await orders.simulatePayment(req.user.id_cliente,id(req.params.id),req.user.id_usuario));}

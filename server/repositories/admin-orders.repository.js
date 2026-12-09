@@ -12,6 +12,7 @@ const orderSummary = `SELECT p.id_pedido::text, p.fecha, p.modalidad_entrega, s.
   u.nombre AS cliente, u.correo AS cliente_correo,
   (SELECT COALESCE(sum(round(d.cantidad*d.precio_unitario,2)),0)::text FROM detalle_pedido d WHERE d.id_pedido=p.id_pedido) AS subtotal,
   f.id_factura::text, f.numero AS factura, f.total::text AS total_factura, ef.nombre AS estado_factura,
+  (SELECT fe.importe::text FROM michoks_ext.factura_entrega fe WHERE fe.id_factura=f.id_factura) AS entrega,
   COALESCE((SELECT sum(a.importe_aplicado) FROM aplicacion_pago_factura a JOIN pago g USING(id_pago) JOIN estado_pago ep USING(id_estado_pago)
     WHERE a.id_factura=f.id_factura AND ep.es_confirmado),0)::text AS pagado,
   (SELECT count(*) FROM detalle_pedido d WHERE d.id_pedido=p.id_pedido)::int AS lineas
@@ -97,6 +98,7 @@ export async function listInvoices({ estado, q, limit, offset }) {
   const params = [estado || null, q ? '%' + q.toLowerCase().replace(/[\\%_]/g, '\\$&') + '%' : null];
   const base = `SELECT f.id_factura::text, f.numero, f.fecha_emision, f.id_pedido::text, e.nombre AS estado, e.es_anulado,
       f.razon_social_snapshot AS cliente, f.identificacion_snapshot AS identificacion, f.subtotal::text, f.impuesto::text, f.total::text,
+      (SELECT fe.importe::text FROM michoks_ext.factura_entrega fe WHERE fe.id_factura=f.id_factura) AS entrega,
       COALESCE((SELECT sum(a.importe_aplicado) FROM aplicacion_pago_factura a JOIN pago g USING(id_pago) JOIN estado_pago ep USING(id_estado_pago)
         WHERE a.id_factura=f.id_factura AND ep.es_confirmado),0)::text AS pagado,
       (SELECT n.numero FROM nota_credito n WHERE n.id_factura=f.id_factura AND NOT n.anulada LIMIT 1) AS nota_credito,

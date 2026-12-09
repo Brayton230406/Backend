@@ -2,7 +2,8 @@ import test,{after} from 'node:test';
 import assert from 'node:assert/strict';
 import request from 'supertest';
 import { app } from '../app.js';
-import { pool } from '../config/db.js';
+import { pool, transaction } from '../config/db.js';
+import { settleSimulatedPayments } from '../repositories/order.repository.js';
 const enabled=process.env.TEST_DATABASE==='true';
 after(async()=>{await pool.end();});
 test('flujo MVC real con PostgreSQL: permisos, CRUD, checkout atómico y cancelación',{skip:!enabled},async()=>{
@@ -94,6 +95,23 @@ test('flujo MVC real con PostgreSQL: permisos, CRUD, checkout atómico y cancela
  assert.equal((await auth(api.post(url))).body.data.id_pago,first.body.data.id_pago);
  const ownOrders=await auth(api.get('/api/v1/pedidos/mis-pedidos'));
  assert.equal(ownOrders.body.data.find(p=>p.id_pedido===homeOrder.body.data.id_pedido).estado,'Pagado');
+ // La factura incluye la entrega y el pago simulado queda aplicado: total = pagado = lo que pagó el cliente.
+ const homeDetail=(await auth(api.get('/api/v1/pedidos/'+homeOrder.body.data.id_pedido))).body.data;
+ assert.equal(homeDetail.factura.entrega,'3.00');assert.equal(homeDetail.factura.total,'17.38');assert.equal(homeDetail.factura.pagado,'17.38');
+ assert.equal(Number(homeDetail.factura.total),Number(homeDetail.factura.subtotal)+Number(homeDetail.factura.impuesto));
+ // Un pago simulado antiguo (no confirmado y sin aplicar) se repara al arrancar: se aplica a la factura y el pedido pasa a Pagado.
+ const legacy=await auth(api.post('/api/v1/pedidos')).send({modalidad_entrega:'retiro',sucursal:location.id_almacen,metodo_pago:'tarjeta',facturacion:{nombre:'Cliente QA',documento:'QA12345',direccion:'Quito',email:'qa@example.test'},items:[{id_producto:product.id_producto,cantidad:1}]});assert.equal(legacy.status,201);
+ const legacyId=legacy.body.data.id_pedido;
+ assert.equal((await auth(api.get('/api/v1/pedidos/'+legacyId))).body.data.factura.entrega,null);
+ const {rows:[oldState]}=await pool.query("INSERT INTO estado_pago(nombre,es_confirmado) VALUES('Simulado',false) ON CONFLICT(nombre) DO UPDATE SET nombre=EXCLUDED.nombre RETURNING id_estado_pago");
+ const {rows:[oldMethod]}=await pool.query("INSERT INTO metodo_pago(nombre) VALUES('Simulación') ON CONFLICT(nombre) DO UPDATE SET nombre=EXCLUDED.nombre RETURNING id_metodo_pago");
+ await pool.query('INSERT INTO pago(id_pedido,id_metodo_pago,id_estado_pago,importe,referencia_externa) VALUES($1,$2,$3,$4,$5)',[legacyId,oldMethod.id_metodo_pago,oldState.id_estado_pago,'14.38','SIM-'+legacyId]);
+ assert.equal((await auth(api.get('/api/v1/pedidos/'+legacyId))).body.data.factura.pagado,'0');
+ assert.ok(await transaction(db=>settleSimulatedPayments(db))>=1);
+ assert.equal(await transaction(db=>settleSimulatedPayments(db)),0);
+ const repaired=(await auth(api.get('/api/v1/pedidos/'+legacyId))).body.data;
+ assert.equal(repaired.factura.pagado,repaired.factura.total);
+ assert.equal(repaired.historial.at(-1).estado,'Pagado');
  const zone=await create('zona_delivery',{nombre:'Zona '+stamp,cobertura:'Centro'});
  const tariff=await create('tarifa_delivery',{id_zona_delivery:zone.id_zona_delivery,importe:'2.50',vigente_desde:'2020-01-01T00:00:00Z'});
  const driver=await create('repartidor',{id_transportista:carrier.id_transportista,nombre:'Repartidor prueba',telefono:'0991234567'});
