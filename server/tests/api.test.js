@@ -10,6 +10,24 @@ const api = supertest(app);
 const prefix = '/api/v1';
 after(() => pool.end());
 
+test('detrás del proxy de Render: la IP no se falsifica y el límite cuenta por cliente', async () => {
+  const before = app.get('trust proxy');
+  app.set('trust proxy', 1);
+  try {
+    // El cliente envía una IP inventada; Render agrega la real al final. Solo vale el último salto.
+    const spoofed = await api.get(prefix + '/salud/ip').set('X-Forwarded-For', '203.0.113.66, 198.51.100.7').expect(200);
+    assert.equal(spoofed.body.data.ip, '198.51.100.7');
+    const remaining = r => Number(/r=(\d+)/.exec(r.headers.ratelimit)[1]);
+    const a1 = await api.get(prefix + '/salud/ip').set('X-Forwarded-For', '1.1.1.1, 198.51.100.21');
+    const a2 = await api.get(prefix + '/salud/ip').set('X-Forwarded-For', '2.2.2.2, 198.51.100.21');
+    assert.equal(remaining(a2), remaining(a1) - 1); // cambiar la IP inventada no reinicia el contador
+    const b1 = await api.get(prefix + '/salud/ip').set('X-Forwarded-For', '198.51.100.22');
+    assert.ok(remaining(b1) > remaining(a2)); // otro cliente tiene su propio contador
+  } finally {
+    app.set('trust proxy', before);
+  }
+});
+
 test('sirve la tienda y la vista Vue y protege rutas privadas', async () => {
   const origin = 'https://brayton230406.github.io';
   await api.options('/api/productos').set('Origin',origin).set('Access-Control-Request-Method','GET').expect('Access-Control-Allow-Origin',origin);

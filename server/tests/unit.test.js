@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { items } from '../lib/http.js';
 import { hashPassword,verifyPassword } from '../lib/password.js';
 import { metadata } from '../models/admin.model.js';
+import { trustProxySetting } from '../lib/proxy.js';
 test('cantidades y productos duplicados se rechazan',()=>{
  for(const value of [[],[{id_producto:1,cantidad:0}],[{id_producto:1,cantidad:1.5}],[{id_producto:1,cantidad:1},{id_producto:'1',cantidad:2}]])assert.throws(()=>items(value));
  assert.deepEqual(items([{id_producto:2,cantidad:99}]),[{id_producto:'2',cantidad:99}]);
@@ -29,4 +30,13 @@ test('verifica las cuentas existentes y conserva contraseñas largas sin truncar
   const hash = await hashPassword(prefix + 'A');
   assert.equal(await verifyPassword(prefix + 'A', hash), true);
   assert.equal(await verifyPassword(prefix + 'B', hash), false);
+});
+
+test('TRUST_PROXY: 1 salto en Render o producción, configurable y nunca «true»',()=>{
+ assert.equal(trustProxySetting({}),false);
+ assert.equal(trustProxySetting({RENDER:'true'}),1);
+ assert.equal(trustProxySetting({NODE_ENV:'production'}),1);
+ assert.equal(trustProxySetting({RENDER:'true',TRUST_PROXY:'2'}),2);
+ assert.equal(trustProxySetting({RENDER:'true',TRUST_PROXY:'false'}),false);
+ assert.throws(()=>trustProxySetting({TRUST_PROXY:'true'}),/número de saltos/);
 });
