@@ -3,6 +3,8 @@ import { pool, transaction } from '../config/db.js';
 import { hashPassword, verifyPassword } from '../lib/password.js';
 import { createToken, verifyToken } from '../lib/token.js';
 import { HttpError } from '../lib/http.js';
+// Duración de la sesión JWT: corta por defecto (8 h, una jornada); configurable con SESSION_HOURS.
+const SESSION_HOURS = Number(process.env.SESSION_HOURS || 8);
 const digest = token => createHash('sha256').update(token).digest('hex');
 export async function register(input) {
   const hash = await hashPassword(input.password);
@@ -20,12 +22,12 @@ export async function login(identifier, password) {
   const { rows: [user] } = await pool.query('SELECT * FROM usuario WHERE lower(correo)=lower($1) OR lower(nombre_usuario)=lower($1)', [identifier]);
   if (!user || !user.activo || !await verifyPassword(password, user.password_hash)) throw new HttpError(401, 'Credenciales incorrectas.');
   const upgradedHash = user.password_hash.startsWith('scrypt$') ? await hashPassword(password) : user.password_hash;
-  const token = await createToken(user.id_usuario, Number(process.env.SESSION_HOURS || 24));
+  const token = await createToken(user.id_usuario, SESSION_HOURS);
   await transaction(async db => {
     const updated = await db.query('UPDATE usuario SET ultimo_acceso=now(), password_hash=$3 WHERE id_usuario=$1 AND activo AND password_hash=$2',
       [user.id_usuario, user.password_hash, upgradedHash]);
     if (!updated.rowCount) throw new HttpError(401, 'Credenciales incorrectas.');
-    await db.query("INSERT INTO sesion(id_usuario,expiracion,token_hash) VALUES($1,now()+($2::int * interval '1 hour'),$3)", [user.id_usuario,Number(process.env.SESSION_HOURS || 24),digest(token)]);
+    await db.query("INSERT INTO sesion(id_usuario,expiracion,token_hash) VALUES($1,now()+($2::int * interval '1 hour'),$3)", [user.id_usuario,SESSION_HOURS,digest(token)]);
   });
   return { token, user: await authenticate(token) };
 }

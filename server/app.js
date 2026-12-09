@@ -10,7 +10,8 @@ import { trustProxySetting } from './lib/proxy.js';
 export const app=express();
 app.disable('x-powered-by');
 app.set('trust proxy', trustProxySetting());
-app.use(helmet({contentSecurityPolicy:{directives:{'script-src':["'self'","'unsafe-eval'"],'img-src':["'self'",'data:','https:'],'style-src':["'self'","'unsafe-inline'"],'upgrade-insecure-requests':process.env.NODE_ENV==='production' ? [] : null}},strictTransportSecurity:process.env.NODE_ENV==='production' ? undefined : false}));
+// La API solo responde JSON: la política de contenido no permite cargar nada ni incrustarla en marcos (OWASP REST).
+app.use(helmet({contentSecurityPolicy:{useDefaults:false,directives:{'default-src':["'none'"],'frame-ancestors':["'none'"]}},strictTransportSecurity:process.env.NODE_ENV==='production' ? undefined : false}));
 app.use((req,res,next)=>{req.requestId=randomUUID();res.set('X-Correlation-ID',req.requestId);res.on('finish',()=>{if(req.path.startsWith('/api/'))console.log(JSON.stringify({id:req.requestId,method:req.method,path:req.path,status:res.statusCode}));});next();});
 app.use('/api', apiCors);
 app.use('/api', (req,res,next) => {

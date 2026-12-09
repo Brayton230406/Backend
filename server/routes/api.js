@@ -12,7 +12,7 @@ api.get('/', (_req,res) => ok(res, {
 }));
 api.get('/salud', health);
 // Devuelve al cliente su propia IP tal como la ve la API: sirve para comprobar TRUST_PROXY en el despliegue.
-api.get('/salud/ip', (req, res) => res.set('Cache-Control', 'no-store').json({ status: 'ok', data: { ip: req.ip } }));
+api.get('/salud/ip', (req, res) => res.set('Cache-Control', 'no-store').json({ status: 'success', data: { ip: req.ip } }));
 api.use(products);
 api.use(auth);
 api.use(orders);

@@ -29,13 +29,16 @@ test('detrás de Cloudflare y Render: la IP no se falsifica y el límite cuenta 
   }
 });
 
-test('sirve la tienda y la vista Vue y protege rutas privadas', async () => {
+test('expone solo la API JSON con cabeceras seguras y protege rutas privadas', async () => {
   const origin = 'https://brayton230406.github.io';
   await api.options('/api/productos').set('Origin',origin).set('Access-Control-Request-Method','GET').expect('Access-Control-Allow-Origin',origin);
   const unrelated = await api.get('/api/v1').set('Origin','https://example.test');
   assert.equal(unrelated.headers['access-control-allow-origin'], undefined);
   await api.get('/').expect(302).expect('Location', '/api/v1');
   const root = await api.get('/api/v1').expect(200);
+  assert.equal(root.headers['content-security-policy'], "default-src 'none';frame-ancestors 'none'");
+  assert.equal(root.headers['x-content-type-options'], 'nosniff');
+  assert.equal(root.headers['x-powered-by'], undefined);
   assert.equal(root.body.data.version, 'v1');
   assert.equal(root.body.data.rutas.productos, '/api/v1/productos');
   await api.get('/database/michoks-68.sql').expect(404);
@@ -82,6 +85,9 @@ test('PostgreSQL: cuenta, carrito, pedido, inventario y administración', {
   const jwt = token.slice('Bearer '.length);
   assert.equal(jwt.split('.').length, 3);
   const parts = jwt.split('.');
+  const claims = JSON.parse(Buffer.from(parts[1], 'base64url').toString());
+  assert.ok(claims.exp - claims.iat <= 8 * 3600, 'la sesión dura como máximo 8 h por defecto');
+  assert.equal(claims.password_hash, undefined);
   const tampered = parts[0] + '.' + parts[1] + '.' + (parts[2][0] === 'A' ? 'B' : 'A') + parts[2].slice(1);
   await api.get(prefix + '/auth/me').set('Authorization', 'Bearer ' + tampered).expect(401);
 
