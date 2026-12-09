@@ -334,6 +334,27 @@ test('RDA 3: productos, lotes FEFO/FIFO, caducidad, Kardex, compuestos, pedidos 
     assert.equal((await get('/admin/productos/' + ready.id_producto)).data.disponible, 2);
   });
 
+  await t.test('despacho a domicilio desde el panel: tarifa estándar y ventana por defecto', async () => {
+    const tariffs = (await get('/admin/opciones/tarifas_delivery')).data;
+    assert.ok(tariffs[0]?.estandar && /USD 3\.00$/.test(tariffs[0].label), 'la tarifa estándar de USD 3,00 va primero');
+    const home = await as(client, api.post(P + '/pedidos')).send({ items: [{ id_producto: coca.id_producto, cantidad: 1 }],
+      modalidad_entrega: 'delivery', metodo_pago: 'tarjeta', direccion: 'Calle de prueba 9', ciudad: 'Quito',
+      facturacion: { nombre: 'Cliente Prueba', direccion: 'Quito', email: 'cliente@example.test', documento: '1710034065' } });
+    assert.equal(home.status, 201, JSON.stringify(home.body));
+    const id = home.body.data.id_pedido, path = `/admin/pedidos/${id}/transicion`;
+    await post(path, { destino: 'Pagado' }, 200);
+    await post(path, { destino: 'Despachado' }, 422);
+    const { rows: [carrier] } = await pool.query("INSERT INTO transportista(nombre) VALUES($1) RETURNING id_transportista::text", ['Moto prueba ' + s]);
+    const later = new Date(Date.now() + 7200000).toISOString(), sooner = new Date(Date.now() + 3600000).toISOString();
+    await post(path, { destino: 'Despachado', id_transportista: carrier.id_transportista, ventana_inicio: later, ventana_fin: sooner }, 422);
+    // Antes: «Delivery requiere dirección propia, tarifa vigente y ventana horaria» aunque el formulario no pedía esos datos.
+    await post(path, { destino: 'Despachado', id_transportista: carrier.id_transportista, guia: 'G-' + s }, 200);
+    const { rows: [route] } = await pool.query(`SELECT d.costo_acordado::text, d.direccion_entrega_snapshot,
+        extract(epoch FROM d.ventana_fin - d.ventana_inicio)::int AS segundos FROM delivery d JOIN envio e USING(id_envio) WHERE e.id_pedido=$1`, [id]);
+    assert.deepEqual(route, { costo_acordado: '3.00', direccion_entrega_snapshot: 'Calle de prueba 9', segundos: 7200 });
+    await post(path, { destino: 'Entregado', receptor: 'Cliente Prueba' }, 200);
+  });
+
   await t.test('publicación y eliminación: oculto explica la causa; con historial se desactiva', async () => {
     const hidden = await as(admin, api.put(P + '/admin/productos/' + coca.id_producto)).send(base({ nombre: coca.nombre, sku: coca.sku, precio_base: '1.50', publicado: false, categorias: [mixers.id_categoria] })).expect(200);
     assert.equal(hidden.body.data.estado_catalogo.visible, false);

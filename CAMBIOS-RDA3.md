@@ -87,6 +87,17 @@ Se encontraron al recorrer producción como administrador y cliente.
 - **Disponibilidad:** solo cuando la factura está pagada por completo. Si no lo está, responde `409` con «La factura se podrá ver cuando el pedido esté pagado.».
 - **Pruebas:** la integración se amplió con la factura pagada, la factura sin pagar y la factura inexistente.
 
+## Despacho a domicilio desde el panel (9 de diciembre de 2026)
+
+- **Fallo encontrado en producción:** ningún pedido a domicilio se podía despachar desde el panel. El diálogo no pedía la tarifa ni la ventana horaria, el controlador las descartaba y no había tarifas vigentes.
+- **Migración `20261211000000_tarifa_estandar`:** crea la zona «Cobertura MICHOKS» con una tarifa de USD 3,00, igual a lo que se cobra en la factura. Es idempotente.
+- **Opción `tarifas_delivery`:** muestra solo las tarifas vigentes, con la estándar primero.
+- **Transición a Despachado:**
+  - usa la tarifa elegida o, si no hay, la estándar;
+  - usa la ventana elegida o, si no hay, las próximas 2 horas;
+  - una ventana que termina antes de empezar responde `422`.
+- **Pruebas:** nueva prueba en `rda3.test.js`, 35/35.
+
 ## Despliegue
 
 Render despliega la rama `main` (servicio `michoks-web`). Al arrancar ejecuta `server/scripts/railway-init.js`, que aplica la migración. Las credenciales viven en variables de entorno de Render (`DATABASE_URL`, `JWT_SECRET`, `CORS_ORIGIN`), nunca en el repositorio.

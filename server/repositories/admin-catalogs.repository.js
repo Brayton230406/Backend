@@ -26,6 +26,11 @@ const optionQueries = {
   condiciones_pago: `SELECT id_condicion_pago::text AS value, nombre || CASE WHEN dias_credito>0 THEN ' · '||dias_credito||' días' ELSE '' END AS label, TRUE AS activo FROM condicion_pago ORDER BY nombre`,
   metodos_pago: `SELECT id_metodo_pago::text AS value, nombre AS label, activo FROM metodo_pago ORDER BY nombre`,
   transportistas: `SELECT id_transportista::text AS value, nombre AS label, activo FROM transportista ORDER BY nombre`,
+  tarifas_delivery: `SELECT t.id_tarifa_delivery::text AS value, z.nombre || ' · USD ' || to_char(t.importe,'FM999990.00') AS label, TRUE AS activo,
+      (z.nombre = 'Cobertura MICHOKS') AS estandar
+      FROM tarifa_delivery t JOIN zona_delivery z USING(id_zona_delivery)
+      WHERE z.activo AND t.vigente_desde <= now() AND (t.vigente_hasta IS NULL OR t.vigente_hasta > now())
+      ORDER BY (z.nombre = 'Cobertura MICHOKS') DESC, z.nombre`,
   tipos_movimiento: `SELECT nombre AS value, nombre AS label, TRUE AS activo, signo FROM tipo_movimiento ORDER BY nombre`,
   productos: `SELECT p.id_producto::text AS value, p.nombre || ' · ' || pr.nombre || ' · ' || p.sku AS label, p.activo,
       COALESCE(c.tipo,'simple') AS tipo, c.modo_compuesto

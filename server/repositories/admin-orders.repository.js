@@ -55,6 +55,23 @@ async function namedId(db, table, key, name) {
   return row[key];
 }
 
+/** Delivery: tarifa elegida o la estándar vigente, y ventana horaria elegida o las próximas 2 horas. */
+async function deliveryRoute(db, input) {
+  let tariff = input.id_tarifa_delivery;
+  if (!tariff) {
+    const { rows: [row] } = await db.query(`SELECT t.id_tarifa_delivery FROM tarifa_delivery t JOIN zona_delivery z USING(id_zona_delivery)
+      WHERE z.activo AND t.vigente_desde <= now() AND (t.vigente_hasta IS NULL OR t.vigente_hasta > now())
+      ORDER BY (z.nombre = 'Cobertura MICHOKS') DESC, t.id_tarifa_delivery LIMIT 1`);
+    if (!row) throw new HttpError(422, 'Revisa los campos marcados.', { id_tarifa_delivery: 'No hay una tarifa de entrega vigente.' });
+    tariff = row.id_tarifa_delivery;
+  }
+  const start = input.ventana_inicio ? Date.parse(input.ventana_inicio) : Date.now();
+  const end = input.ventana_fin ? Date.parse(input.ventana_fin) : start + 2 * 3600000;
+  if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start)
+    throw new HttpError(422, 'Revisa los campos marcados.', { ventana_fin: 'La ventana debe terminar después de empezar.' });
+  return { id_tarifa_delivery: tariff, ventana_inicio: new Date(start).toISOString(), ventana_fin: new Date(end).toISOString() };
+}
+
 /** Ejecuta una transición validada en el servidor; reintentar con la misma clave devuelve el mismo resultado. */
 export async function transitionOrder(id, input, actor) {
   return transaction(db => idempotent(db, input.clave, 'pedido:' + input.destino, actor, async () => {
@@ -76,8 +93,8 @@ export async function transitionOrder(id, input, actor) {
         if (order.modalidad_entrega === 'delivery') throw new HttpError(422, 'Revisa los campos marcados.', { id_transportista: 'Elige el transportista del delivery.' });
         carrier = await namedId(db, 'transportista', 'id_transportista', 'Retiro en tienda MICHOKS');
       }
-      await dispatchInTransaction(db, { id_pedido: id, id_transportista: carrier, guia: input.guia || null, id_tarifa_delivery: input.id_tarifa_delivery || null,
-        ventana_inicio: input.ventana_inicio || null, ventana_fin: input.ventana_fin || null, actor });
+      const route = order.modalidad_entrega === 'delivery' ? await deliveryRoute(db, input) : {};
+      await dispatchInTransaction(db, { id_pedido: id, id_transportista: carrier, guia: input.guia || null, ...route, actor });
     } else if (input.destino === 'Entregado') {
       const { rows: [shipment] } = await db.query('SELECT id_envio FROM envio WHERE id_pedido=$1', [id]);
       if (!shipment) conflict('El pedido no tiene envío registrado.');

@@ -99,6 +99,7 @@ export async function transitionOrder(req, res) {
     id_transportista: optionalId(b.id_transportista), id_metodo_pago: optionalId(b.id_metodo_pago),
     referencia: b.referencia ? text(b.referencia, 'Referencia', 160) : null, guia: b.guia ? text(b.guia, 'Guía', 100) : null,
     receptor: b.receptor ? text(b.receptor, 'Receptor', 160) : null,
+    id_tarifa_delivery: optionalId(b.id_tarifa_delivery), ventana_inicio: b.ventana_inicio || null, ventana_fin: b.ventana_fin || null,
   }, actor(req)));
 }
 export async function listInvoices(req, res) {
