@@ -32,10 +32,10 @@ test('verifica las cuentas existentes y conserva contraseñas largas sin truncar
   assert.equal(await verifyPassword(prefix + 'B', hash), false);
 });
 
-test('TRUST_PROXY: 1 salto en Render o producción, configurable y nunca «true»',()=>{
+test('TRUST_PROXY: 3 saltos en Render (Cloudflare + proxy interno + local), configurable y nunca «true»',()=>{
  assert.equal(trustProxySetting({}),false);
- assert.equal(trustProxySetting({RENDER:'true'}),1);
- assert.equal(trustProxySetting({NODE_ENV:'production'}),1);
+ assert.equal(trustProxySetting({RENDER:'true'}),3);
+ assert.equal(trustProxySetting({NODE_ENV:'production'}),3);
  assert.equal(trustProxySetting({RENDER:'true',TRUST_PROXY:'2'}),2);
  assert.equal(trustProxySetting({RENDER:'true',TRUST_PROXY:'false'}),false);
  assert.throws(()=>trustProxySetting({TRUST_PROXY:'true'}),/número de saltos/);

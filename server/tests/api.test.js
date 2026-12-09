@@ -10,18 +10,19 @@ const api = supertest(app);
 const prefix = '/api/v1';
 after(() => pool.end());
 
-test('detrás del proxy de Render: la IP no se falsifica y el límite cuenta por cliente', async () => {
+test('detrás de Cloudflare y Render: la IP no se falsifica y el límite cuenta por cliente', async () => {
   const before = app.get('trust proxy');
-  app.set('trust proxy', 1);
+  app.set('trust proxy', 3); // cliente → Cloudflare → proxy de Render → proxy local → API
   try {
-    // El cliente envía una IP inventada; Render agrega la real al final. Solo vale el último salto.
-    const spoofed = await api.get(prefix + '/salud/ip').set('X-Forwarded-For', '203.0.113.66, 198.51.100.7').expect(200);
+    // Cadena real medida en Render: [cliente, Cloudflare, 10.x] + socket 127.0.0.1. Lo inventado queda a la izquierda.
+    const spoofed = await api.get(prefix + '/salud/ip').set('X-Forwarded-For', '203.0.113.66, 198.51.100.7, 104.16.0.1, 10.26.0.4').expect(200);
     assert.equal(spoofed.body.data.ip, '198.51.100.7');
+    assert.deepEqual(Object.keys(spoofed.body.data), ['ip']);
     const remaining = r => Number(/r=(\d+)/.exec(r.headers.ratelimit)[1]);
-    const a1 = await api.get(prefix + '/salud/ip').set('X-Forwarded-For', '1.1.1.1, 198.51.100.21');
-    const a2 = await api.get(prefix + '/salud/ip').set('X-Forwarded-For', '2.2.2.2, 198.51.100.21');
-    assert.equal(remaining(a2), remaining(a1) - 1); // cambiar la IP inventada no reinicia el contador
-    const b1 = await api.get(prefix + '/salud/ip').set('X-Forwarded-For', '198.51.100.22');
+    const a1 = await api.get(prefix + '/salud/ip').set('X-Forwarded-For', '1.1.1.1, 198.51.100.21, 104.16.0.1, 10.26.0.4');
+    const a2 = await api.get(prefix + '/salud/ip').set('X-Forwarded-For', '2.2.2.2, 198.51.100.21, 104.16.0.2, 10.27.0.9');
+    assert.equal(remaining(a2), remaining(a1) - 1); // otra IP inventada u otro proxy no reinician el contador
+    const b1 = await api.get(prefix + '/salud/ip').set('X-Forwarded-For', '198.51.100.22, 104.16.0.1, 10.26.0.4');
     assert.ok(remaining(b1) > remaining(a2)); // otro cliente tiene su propio contador
   } finally {
     app.set('trust proxy', before);

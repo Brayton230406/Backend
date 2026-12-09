@@ -24,7 +24,7 @@
 | País de la marca: «Ecuador» en una columna `CHAR(2)` daba un 422 genérico | Validación de longitud por campo en los catálogos y mensaje para `ck_marca_pais` | `server/repositories/admin.repository.js`, `server/middleware/errors.js` |
 | El Kardex de administración no devolvía el costo | `/admin/kardex` devuelve `costo_unitario` y `costo_total` | `server/repositories/admin-inventory.repository.js` |
 | La caja armada (lote ARM-n) no tenía costo | Función `michoks_ext.costo_lote`: lote comprado = promedio ponderado de sus compras; lote armado = costo de los componentes consumidos ÷ cajas (si falta algún costo, queda «sin costo») | migración RDA 3 |
-| El límite de intentos no distinguía usuarios en Render (todas las peticiones llegaban con la IP del proxy) y Express mostraba `ERR_ERL_UNEXPECTED_X_FORWARDED_FOR` | `trust proxy` = 1 salto en Render (configurable con `TRUST_PROXY`): cada cliente tiene su contador y una IP inventada en `X-Forwarded-For` no lo reinicia. `/api/v1/salud/ip` devuelve al cliente su propia IP para comprobarlo | `server/app.js`, `server/lib/proxy.js` |
+| El límite de intentos no distinguía usuarios en Render (todas las peticiones llegaban con la IP del proxy) y Express mostraba `ERR_ERL_UNEXPECTED_X_FORWARDED_FOR` | `trust proxy` = 3 saltos, medidos en Render (cliente → Cloudflare → proxy interno → proxy local; configurable con `TRUST_PROXY`): cada cliente tiene su contador y una IP inventada en `X-Forwarded-For` no lo reinicia. `/api/v1/salud/ip` devuelve al cliente su propia IP para comprobarlo | `server/app.js`, `server/lib/proxy.js` |
 | `/admin/resumen` tardaba 3,2 s en producción | Consulta por conjuntos: **0,17 s**, mismos contadores | `server/repositories/admin-catalogs.repository.js` |
 
 ## Pruebas
