@@ -45,6 +45,21 @@ Incluyen: FEFO de Coca-Cola, FIFO de whisky, caja Zhumir x12 en ambos modos, cos
 - **README técnico completo**, con tabla de endpoints, variables, MVC, OWASP, pruebas y despliegue, más `.env.example`. ESLint corre ahora en el CI.
 - **Pruebas:** 33/33.
 
+## Códigos automáticos y empaque por proveedor (9 de diciembre de 2026)
+
+- **Migración aditiva e idempotente** `20261209000000_empaque_proveedor`: crea `michoks_ext.producto_proveedor_empaque`, con el empaque y el precio del empaque por proveedor y producto. La aplica `init-db.js` al arrancar.
+- **SKU:**
+  - `GET /admin/productos/siguiente-sku` devuelve una vista previa;
+  - al crear sin SKU, el servidor asigna el siguiente `MCH-####` con un bloqueo consultivo, sin duplicados.
+- **Código del proveedor:** si no se envía, se conserva el existente o se usa el SKU.
+- **Proveedores del producto:** aceptan `id_empaque` + `costo_empaque`; `producto_proveedor.costo` se calcula como costo por botella.
+- **`GET /admin/proveedores/:id/productos`:** devuelve los productos del proveedor con empaque, último precio y si exigen caducidad.
+- **Compras:**
+  - aceptan `id_empaque`, que debe coincidir con las unidades del paquete, y recuerdan el último empaque y precio;
+  - lote sin código → `L-AAAAMMDD-NN`, consecutivo por producto y día. Lo mismo en los ajustes.
+- **Opciones de ubicaciones:** muestran «Almacén · descripción (código)».
+- **Pruebas:** 34/34 · ESLint 0.
+
 ## Despliegue
 
 Render despliega la rama `main` (servicio `michoks-web`). Al arrancar ejecuta `server/scripts/railway-init.js`, que aplica la migración. Las credenciales viven en variables de entorno de Render (`DATABASE_URL`, `JWT_SECRET`, `CORS_ORIGIN`), nunca en el repositorio.

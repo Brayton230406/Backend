@@ -45,6 +45,7 @@ export async function listProducts(req, res) {
   const { rows, total } = await products.list({ q: query(req, 'q'), estado, categoria: optionalId(req.query.categoria), proveedor: optionalId(req.query.proveedor), ...page(req) });
   ok(res, rows, 200, { total, ...page(req) });
 }
+export async function nextSku(req, res) { ok(res, await products.nextSku()); }
 export async function getProduct(req, res) { ok(res, await products.get(id(req.params.id))); }
 export async function createProduct(req, res) { ok(res, await products.save(null, validateProduct(req.body, { creating: true }), actor(req)), 201); }
 export async function updateProduct(req, res) { ok(res, await products.save(id(req.params.id), validateProduct(req.body), actor(req))); }
@@ -117,6 +118,7 @@ export async function suppliers(req, res) {
   const { rows, total } = await catalogs.suppliers({ q: query(req, 'q'), estado, ...page(req) });
   ok(res, rows, 200, { total, ...page(req) });
 }
+export async function supplierProducts(req, res) { ok(res, await catalogs.supplierProducts(id(req.params.id))); }
 export async function purchases(req, res) {
   const estado = query(req, 'estado', 20);
   if (estado && !['confirmada', 'parcial', 'recibida', 'borrador', 'anulada'].includes(estado)) throw new HttpError(422, 'Estado de compra inválido.');

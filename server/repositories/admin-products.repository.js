@@ -7,6 +7,36 @@ import { recordMovement, ensureStock, upsertLot, audit, policyOf, conflict } fro
 
 const occasions = Object.values(occasionCategories);
 
+// SKU automático: secuencia propia MCH-0001, MCH-0002… que continúa desde el último asignado.
+const SKU_PREFIX = 'MCH-';
+async function lastSequenceSku(db) {
+  const { rows: [row] } = await db.query(`SELECT sku, substring(sku FROM '^MCH-(\\d{1,9})$')::bigint AS n FROM producto
+    WHERE sku ~ '^MCH-\\d{1,9}$' ORDER BY n DESC LIMIT 1`);
+  return row || null;
+}
+const formatSku = (n, width = 4) => SKU_PREFIX + String(n).padStart(width, '0');
+
+/** Vista previa para el formulario: el SKU definitivo se asigna al guardar (con bloqueo, sin duplicados). */
+export async function nextSku(db = pool) {
+  const last = await lastSequenceSku(db);
+  return { sku: formatSku(Number(last?.n || 0) + 1), ultimo: last?.sku || null };
+}
+async function assignSku(db) {
+  await db.query("SELECT pg_advisory_xact_lock(hashtext('michoks.producto.sku'))");
+  let n = Number((await lastSequenceSku(db))?.n || 0) + 1;
+  while ((await db.query('SELECT 1 FROM producto WHERE sku=$1', [formatSku(n)])).rowCount) n += 1;
+  return formatSku(n);
+}
+
+/** Código del producto para ese proveedor: si nadie lo escribió, se usa el SKU (único por proveedor). */
+async function supplierCode(db, supplier, product, sku, given) {
+  if (given) return given;
+  const { rows: [current] } = await db.query('SELECT codigo_proveedor FROM producto_proveedor WHERE id_proveedor=$1 AND id_producto=$2', [supplier, product]);
+  if (current?.codigo_proveedor) return current.codigo_proveedor;
+  const taken = await db.query('SELECT 1 FROM producto_proveedor WHERE id_proveedor=$1 AND codigo_proveedor=$2 AND id_producto<>$3', [supplier, sku, product]);
+  return taken.rowCount ? `${sku}-${product}` : sku;
+}
+
 const summary = `SELECT p.id_producto::text, p.sku, p.nombre, p.descripcion, p.precio_base::text, p.activo,
   COALESCE(c.publicado,TRUE) AS publicado, COALESCE(c.tipo,'simple') AS tipo, c.modo_compuesto,
   m.id_marca::text, m.nombre AS marca, pre.id_presentacion::text, pre.nombre AS presentacion, pre.cantidad::text AS presentacion_cantidad,
@@ -78,8 +108,12 @@ export async function get(id, db = pool) {
   const [categories, suppliers, parts, lots, policy] = await inOrder(db, [
     () => db.query(`SELECT c.id_categoria::text, c.nombre FROM producto_categoria x JOIN categoria c USING(id_categoria)
       WHERE x.id_producto=$1 AND c.nombre <> ALL($2::text[]) ORDER BY c.nombre`, [id, occasions]),
-    () => db.query(`SELECT pp.id_proveedor::text, pv.razon_social, pv.activo, pp.costo::text, pp.codigo_proveedor
-      FROM producto_proveedor pp JOIN proveedor pv USING(id_proveedor) WHERE pp.id_producto=$1 ORDER BY pv.razon_social`, [id]),
+    () => db.query(`SELECT pp.id_proveedor::text, pv.razon_social, pv.activo, pp.costo::text, pp.codigo_proveedor,
+        pe.id_empaque::text, pe.costo_empaque::text, em.nombre AS empaque, em.unidades AS unidades_empaque
+      FROM producto_proveedor pp JOIN proveedor pv USING(id_proveedor)
+      LEFT JOIN michoks_ext.producto_proveedor_empaque pe ON pe.id_proveedor=pp.id_proveedor AND pe.id_producto=pp.id_producto
+      LEFT JOIN michoks_ext.empaque em ON em.id_empaque=pe.id_empaque
+      WHERE pp.id_producto=$1 ORDER BY pv.razon_social`, [id]),
     () => db.query(`SELECT pc.id_componente::text, cp.nombre, cp.sku, cp.activo, pc.cantidad::int,
         michoks_ext.disponible_propio(pc.id_componente)::float8 AS disponible,
         floor(michoks_ext.disponible_propio(pc.id_componente)/pc.cantidad)::int AS alcanza_para
@@ -127,6 +161,7 @@ export async function save(id, data, actor) {
       if (!row) throw new HttpError(404, 'Producto no encontrado.');
       product = row.id_producto;
     } else {
+      if (!data.sku) data.sku = await assignSku(db);
       const { rows: [row] } = await db.query(`INSERT INTO producto(id_marca,id_presentacion,sku,nombre,descripcion,precio_base,activo)
         VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id_producto::text`, [data.id_marca, data.id_presentacion, data.sku, data.nombre, data.descripcion, data.precio_base, data.activo]);
       product = row.id_producto;
@@ -147,9 +182,23 @@ export async function save(id, data, actor) {
       const { rows: [row] } = await db.query('SELECT activo FROM proveedor WHERE id_proveedor=$1 FOR SHARE', [supplier.id_proveedor]);
       if (!row) throw new HttpError(422, 'Revisa los campos marcados.', { proveedores: 'Un proveedor seleccionado no existe.' });
       if (!row.activo && !kept.has(supplier.id_proveedor)) throw new HttpError(422, 'Revisa los campos marcados.', { proveedores: 'No puedes vincular un proveedor desactivado.' });
+      let cost = supplier.costo;
+      if (supplier.id_empaque) {
+        const { rows: [pack] } = await db.query('SELECT unidades FROM michoks_ext.empaque WHERE id_empaque=$1', [supplier.id_empaque]);
+        if (!pack) throw new HttpError(422, 'Revisa los campos marcados.', { proveedores: 'Un empaque seleccionado no existe.' });
+        cost = (await db.query('SELECT ($1::numeric/$2)::numeric(16,2)::text AS c', [supplier.costo_empaque, pack.unidades])).rows[0].c;
+      }
+      const code = await supplierCode(db, supplier.id_proveedor, product, data.sku, supplier.codigo_proveedor);
       await db.query(`INSERT INTO producto_proveedor(id_proveedor,id_producto,costo,codigo_proveedor) VALUES($1,$2,$3,$4)
         ON CONFLICT(id_proveedor,id_producto) DO UPDATE SET costo=EXCLUDED.costo,codigo_proveedor=EXCLUDED.codigo_proveedor`,
-      [supplier.id_proveedor, product, supplier.costo, supplier.codigo_proveedor]);
+      [supplier.id_proveedor, product, cost, code]);
+      if (supplier.id_empaque) {
+        await db.query(`INSERT INTO michoks_ext.producto_proveedor_empaque(id_proveedor,id_producto,id_empaque,costo_empaque) VALUES($1,$2,$3,$4)
+          ON CONFLICT(id_proveedor,id_producto) DO UPDATE SET id_empaque=EXCLUDED.id_empaque,costo_empaque=EXCLUDED.costo_empaque,actualizado_en=now()`,
+        [supplier.id_proveedor, product, supplier.id_empaque, supplier.costo_empaque]);
+      } else {
+        await db.query('DELETE FROM michoks_ext.producto_proveedor_empaque WHERE id_proveedor=$1 AND id_producto=$2', [supplier.id_proveedor, product]);
+      }
     }
     await db.query('DELETE FROM producto_proveedor WHERE id_producto=$1 AND NOT (id_proveedor::text = ANY($2::text[]))', [product, data.proveedores.map(s => s.id_proveedor)]);
 

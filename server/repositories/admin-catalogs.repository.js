@@ -16,7 +16,8 @@ const optionQueries = {
       FROM categoria c LEFT JOIN michoks_ext.categoria_config cc USING(id_categoria) WHERE c.nombre <> ALL($1::text[]) ORDER BY c.nombre`,
   proveedores: `SELECT id_proveedor::text AS value, razon_social || ' · ' || identificacion_fiscal AS label, activo FROM proveedor ORDER BY razon_social`,
   unidades: `SELECT id_unidad_medida::text AS value, nombre || ' (' || simbolo || ')' AS label, TRUE AS activo FROM unidad_medida ORDER BY nombre`,
-  ubicaciones: `SELECT u.id_ubicacion::text AS value, a.nombre || ' · ' || u.codigo AS label, TRUE AS activo FROM ubicacion u JOIN almacen a USING(id_almacen) ORDER BY a.nombre, u.codigo`,
+  ubicaciones: `SELECT u.id_ubicacion::text AS value, a.nombre || ' · ' || CASE WHEN btrim(COALESCE(u.descripcion,''))<>'' THEN u.descripcion || ' (' || u.codigo || ')' ELSE u.codigo END AS label,
+      TRUE AS activo, u.codigo FROM ubicacion u JOIN almacen a USING(id_almacen) ORDER BY a.nombre, u.codigo`,
   almacenes: `SELECT id_almacen::text AS value, nombre AS label, TRUE AS activo FROM almacen ORDER BY nombre`,
   motivos: `SELECT id_motivo_ajuste::text AS value, nombre AS label, activo, codigo, signo, requiere_lote_vencido FROM michoks_ext.motivo_ajuste
       WHERE codigo NOT IN ('CORRECCION','ARMADO') ORDER BY nombre`,
@@ -40,6 +41,17 @@ export async function options(name) {
   return (await pool.query(sql, sql.includes('$1') ? [occasions] : [])).rows;
 }
 export const optionNames = Object.keys(optionQueries);
+
+/** Productos que vende un proveedor, con su empaque habitual y el último precio: Compras los propone solos. */
+export async function supplierProducts(supplier) {
+  return (await pool.query(`SELECT p.id_producto::text, p.nombre, p.sku, p.activo, pp.costo::text AS costo_unitario,
+      pe.id_empaque::text, pe.costo_empaque::text, em.nombre AS empaque, em.unidades AS unidades_empaque,
+      michoks_ext.requiere_caducidad(p.id_producto) AS requiere_caducidad
+    FROM producto_proveedor pp JOIN producto p USING(id_producto)
+    LEFT JOIN michoks_ext.producto_proveedor_empaque pe ON pe.id_proveedor=pp.id_proveedor AND pe.id_producto=pp.id_producto
+    LEFT JOIN michoks_ext.empaque em ON em.id_empaque=pe.id_empaque
+    WHERE pp.id_proveedor=$1 ORDER BY p.nombre`, [supplier])).rows;
+}
 
 export async function suppliers({ q, estado, limit, offset }) {
   const params = [q ? '%' + q.toLowerCase().replace(/[\\%_]/g, '\\$&') + '%' : null, estado || null];

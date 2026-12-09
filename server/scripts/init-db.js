@@ -11,6 +11,7 @@ try {
     await db.query(await readFile(new URL('../prisma/migrations/20261203000000_simplificar_producto/migration.sql', import.meta.url), 'utf8'));
     // RDA 3: extensiones operativas idempotentes (michoks_ext) sobre la base existente de Render.
     await db.query(await readFile(new URL('../prisma/migrations/20261207000000_rda3_operacion/migration.sql', import.meta.url), 'utf8'));
+    await db.query(await readFile(new URL('../prisma/migrations/20261209000000_empaque_proveedor/migration.sql', import.meta.url), 'utf8'));
     if (legacy.rowCount) {
       // Ejemplo solicitado para la tienda de demostración existente, solo al actualizarla.
       const {rows:[demo]} = await db.query(`SELECT p.id_proveedor,u.id_ubicacion,m.id_marca,pr.id_presentacion

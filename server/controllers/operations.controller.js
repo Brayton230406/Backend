@@ -3,7 +3,7 @@ import { id,text,ok,HttpError } from '../lib/http.js';
 const optionalId=v=>v ? id(v) : null;
 const optionalText=(v,name,max)=>v ? text(v,name,max) : null;
 export function isoDate(v,name){if(v==null||v==='')return null;if(typeof v!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(v)||!Number.isFinite(Date.parse(v+'T00:00:00Z'))||new Date(v+'T00:00:00Z').toISOString().slice(0,10)!==v)throw new HttpError(422,name+': usa una fecha válida (AAAA-MM-DD).');return v;}
-export function lotInput(l){if(!l)return null;if(typeof l!=='object')throw new HttpError(422,'Datos de lote inválidos.');const codigo_lote=text(l.codigo_lote,'Código de lote',80);if(!/^[A-Za-z0-9._/-]{2,80}$/.test(codigo_lote))throw new HttpError(422,'Código de lote: usa letras, números, guiones o puntos.');return {codigo_lote,fecha_caducidad:isoDate(l.fecha_caducidad,'Fecha de caducidad'),fecha_ingreso:isoDate(l.fecha_ingreso,'Fecha de ingreso')};}
+export function lotInput(l){if(!l)return null;if(typeof l!=='object')throw new HttpError(422,'Datos de lote inválidos.');const codigo_lote=l.codigo_lote==null||String(l.codigo_lote).trim()===''?null:text(l.codigo_lote,'Código de lote',80);if(codigo_lote!==null&&!/^[A-Za-z0-9._/-]{2,80}$/.test(codigo_lote))throw new HttpError(422,'Código de lote: usa letras, números, guiones o puntos.');return {codigo_lote,fecha_caducidad:isoDate(l.fecha_caducidad,'Fecha de caducidad'),fecha_ingreso:isoDate(l.fecha_ingreso,'Fecha de ingreso')};}
 function decimal(v){if(!/^\d{1,12}(\.\d{1,3})?$/.test(String(v)) || Number(v)<=0)throw new HttpError(422,'Importe o cantidad positiva inválida.');return String(v);}
 export async function invoice(req,res){
  const b=req.body;
@@ -68,7 +68,7 @@ export async function purchaseReceived(req,res) {
    throw new HttpError(422,'Indica cuántas unidades contiene cada paquete.');
   const cantidad = Number(line.cantidad) * unidadesPorCompra;
   if (cantidad > 99999999999) throw new HttpError(422,'La cantidad total supera el máximo permitido.');
-  return {id_producto:product,id_lote:optionalId(line.id_lote),lote:lotInput(line.lote),cantidad,costo:line.costo, unidadesPorCompra};
+  return {id_producto:product,id_lote:optionalId(line.id_lote),lote:lotInput(line.lote),cantidad,costo:line.costo, unidadesPorCompra, id_empaque:optionalId(line.id_empaque)};
  }).sort((a,b)=>BigInt(a.id_producto)<BigInt(b.id_producto)?-1:1);
  ok(res,await model.purchaseReceived({id_proveedor:id(id_proveedor),id_ubicacion:solo_orden===true ? null : id(id_ubicacion),solicitud,items:lines,actor:req.user.id_usuario}),201);
 }

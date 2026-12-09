@@ -27,7 +27,8 @@ export function validateProduct(body, { creating = false } = {}) {
   const set = (name, result) => { if (result.error) errors[name] = result.error; else out[name] = result.value; };
 
   set('nombre', textValue(b.nombre, 180, { required: true, min: 3 }));
-  const sku = textValue(b.sku, 60, { required: true });
+  // Al crear, el SKU puede venir vacío: el servidor asigna el siguiente de la secuencia (MCH-0001, MCH-0002…).
+  const sku = textValue(b.sku, 60, { required: !creating });
   if (sku.value && !skuPattern.test(sku.value)) errors.sku = 'Usa de 3 a 60 letras, números, puntos o guiones, sin espacios.';
   else set('sku', sku.value ? { value: sku.value.toUpperCase() } : sku);
   set('descripcion', textValue(b.descripcion, 1000));
@@ -57,14 +58,25 @@ export function validateProduct(body, { creating = false } = {}) {
     out.proveedores = [];
     suppliers.forEach((row, index) => {
       const supplier = String(row?.id_proveedor ?? '');
-      const cost = String(row?.costo ?? '').trim().replace(',', '.');
       if (!idPattern.test(supplier)) errors[`proveedores.${index}.id_proveedor`] = 'Selecciona el proveedor.';
       else if (seen.has(supplier)) errors[`proveedores.${index}.id_proveedor`] = 'Este proveedor ya está en la lista.';
-      if (!money.test(cost)) errors[`proveedores.${index}.costo`] = 'Ingresa el costo en USD con hasta dos decimales.';
+      // Lo habitual: empaque en que lo vende el proveedor + precio de ese empaque; el costo por botella lo calcula el servidor.
+      const pack = row?.id_empaque == null || row.id_empaque === '' ? null : String(row.id_empaque);
+      const entry = { id_proveedor: supplier, id_empaque: null, costo_empaque: null, costo: null };
+      if (pack !== null) {
+        const packCost = String(row?.costo_empaque ?? '').trim().replace(',', '.');
+        if (!idPattern.test(pack)) errors[`proveedores.${index}.id_empaque`] = 'Elige el empaque.';
+        if (!money.test(packCost)) errors[`proveedores.${index}.costo_empaque`] = 'Ingresa el precio del empaque en USD con hasta dos decimales.';
+        Object.assign(entry, { id_empaque: pack, costo_empaque: packCost });
+      } else {
+        const cost = String(row?.costo ?? '').trim().replace(',', '.');
+        if (!money.test(cost)) errors[`proveedores.${index}.costo`] = 'Ingresa el costo en USD con hasta dos decimales.';
+        entry.costo = cost;
+      }
       const code = textValue(row?.codigo_proveedor, 80);
       if (code.error) errors[`proveedores.${index}.codigo_proveedor`] = code.error;
       seen.add(supplier);
-      out.proveedores.push({ id_proveedor: supplier, costo: cost, codigo_proveedor: code.value ?? null });
+      out.proveedores.push({ ...entry, codigo_proveedor: code.value ?? null });
     });
   }
 

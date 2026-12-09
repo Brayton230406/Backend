@@ -18,6 +18,14 @@ test('obligatoriedad, longitud, formato y rango devuelven error por campo', () =
   assert.ok(fieldsOf(() => validateProduct({ ...valid, precio_base: '0' })).precio_base, 'publicado exige precio > 0');
   assert.doesNotThrow(() => validateProduct({ ...valid, precio_base: '0', publicado: false }));
 });
+test('SKU automático al crear y empaque del proveedor con su precio', () => {
+  assert.equal(validateProduct({ ...valid, sku: '' }, { creating: true }).sku, null, 'al crear, el servidor asigna MCH-####');
+  assert.ok(fieldsOf(() => validateProduct({ ...valid, sku: '' })).sku, 'al editar el SKU sigue siendo obligatorio');
+  const p = validateProduct({ ...valid, proveedores: [{ id_proveedor: '3', id_empaque: '2', costo_empaque: '5,40' }] });
+  assert.deepEqual(p.proveedores[0], { id_proveedor: '3', id_empaque: '2', costo_empaque: '5.40', costo: null, codigo_proveedor: null });
+  const f = fieldsOf(() => validateProduct({ ...valid, proveedores: [{ id_proveedor: '3', id_empaque: 'x', costo_empaque: '' }] }));
+  assert.ok(f['proveedores.0.id_empaque'] && f['proveedores.0.costo_empaque']);
+});
 test('relaciones: proveedores y categorías sin duplicados', () => {
   assert.ok(fieldsOf(() => validateProduct({ ...valid, proveedores: [{ id_proveedor: '3', costo: '1' }, { id_proveedor: '3', costo: '2' }] }))['proveedores.1.id_proveedor']);
   assert.ok(fieldsOf(() => validateProduct({ ...valid, categorias: ['1', '1'] })).categorias);

@@ -133,8 +133,18 @@ export async function ensureStock(db, product, location, lot) {
 }
 
 /** Crea o reutiliza un lote con su fecha de ingreso. Valida la coherencia entre fechas. */
+/** Código de lote automático: L-AAAAMMDD-NN, consecutivo por producto y día de ingreso. */
+export async function autoLotCode(db, product, ingreso = businessToday()) {
+  const base = 'L-' + String(ingreso).replaceAll('-', '') + '-';
+  await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', ['lote:' + product + ':' + base]);
+  const { rows: [{ n }] } = await db.query(`SELECT COALESCE(max(substring(codigo_lote FROM '\\d+$')::int),0)+1 AS n
+    FROM lote WHERE id_producto=$1 AND codigo_lote LIKE $2 AND codigo_lote ~ '-\\d+$'`, [product, base + '%']);
+  return base + String(n).padStart(2, '0');
+}
+
 export async function upsertLot(db, product, { codigo_lote, fecha_caducidad, fecha_ingreso, id_proveedor }) {
   const ingreso = fecha_ingreso || businessToday();
+  if (!codigo_lote) codigo_lote = await autoLotCode(db, product, ingreso);
   if (fecha_caducidad && fecha_caducidad < ingreso) throw new HttpError(422, 'La fecha de caducidad no puede ser anterior a la fecha de ingreso.');
   const { rows: [lot] } = await db.query(`INSERT INTO lote(id_producto,codigo_lote,fecha_caducidad) VALUES($1,$2,$3)
     ON CONFLICT(id_producto,codigo_lote) DO UPDATE SET codigo_lote=EXCLUDED.codigo_lote RETURNING *`, [product, codigo_lote, fecha_caducidad || null]);

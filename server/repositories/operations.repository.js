@@ -134,6 +134,14 @@ export async function purchaseReceivedInTransaction(db,input) {
    const {rows:[{unitCost}]} = await db.query('SELECT ($1::numeric/$2)::numeric(16,2) AS "unitCost"',[line.costo,String(factor)]);
    await db.query(`INSERT INTO producto_proveedor(id_proveedor,id_producto,costo) VALUES($1,$2,$3)
     ON CONFLICT(id_proveedor,id_producto) DO UPDATE SET costo=EXCLUDED.costo`,[input.id_proveedor,line.id_producto,unitCost]);
+   if (line.id_empaque) {
+    // Recuerda el empaque y el último precio pagado para proponerlos en la próxima compra a este proveedor.
+    const {rows:[pack]} = await db.query('SELECT unidades FROM michoks_ext.empaque WHERE id_empaque=$1',[line.id_empaque]);
+    if (!pack || pack.unidades !== factor) fail('El empaque elegido no coincide con las unidades por paquete.');
+    await db.query(`INSERT INTO michoks_ext.producto_proveedor_empaque(id_proveedor,id_producto,id_empaque,costo_empaque) VALUES($1,$2,$3,$4)
+     ON CONFLICT(id_proveedor,id_producto) DO UPDATE SET id_empaque=EXCLUDED.id_empaque,costo_empaque=EXCLUDED.costo_empaque,actualizado_en=now()`,
+     [input.id_proveedor,line.id_producto,line.id_empaque,line.costo]);
+   }
    const {rows:[detail]} = await db.query(`INSERT INTO detalle_compra(id_compra,id_producto,cantidad,costo_unitario)
     VALUES($1,$2,$3,$4) RETURNING id_detalle_compra`,[purchase.id_compra,line.id_producto,line.cantidad,unitCost]);
    items.push({...detail,cantidad:line.cantidad,id_lote:line.id_lote,lote:line.lote});
