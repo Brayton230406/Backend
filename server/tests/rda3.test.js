@@ -344,7 +344,8 @@ test('RDA 3: productos, lotes FEFO/FIFO, caducidad, Kardex, compuestos, pedidos 
     const id = home.body.data.id_pedido, path = `/admin/pedidos/${id}/transicion`;
     await post(path, { destino: 'Pagado' }, 200);
     await post(path, { destino: 'Despachado' }, 422);
-    const { rows: [carrier] } = await pool.query("INSERT INTO transportista(nombre) VALUES($1) RETURNING id_transportista::text", ['Moto prueba ' + s]);
+    // Instalación limpia: el transportista estándar existe gracias a la migración.
+    const carrier = { id_transportista: (await get('/admin/opciones/transportistas')).data.find(c => c.label === 'Reparto MICHOKS' && c.activo).value };
     const later = new Date(Date.now() + 7200000).toISOString(), sooner = new Date(Date.now() + 3600000).toISOString();
     await post(path, { destino: 'Despachado', id_transportista: carrier.id_transportista, ventana_inicio: later, ventana_fin: sooner }, 422);
     // Antes: «Delivery requiere dirección propia, tarifa vigente y ventana horaria» aunque el formulario no pedía esos datos.

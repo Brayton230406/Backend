@@ -98,6 +98,12 @@ Se encontraron al recorrer producción como administrador y cliente.
   - una ventana que termina antes de empezar responde `422`.
 - **Pruebas:** nueva prueba en `rda3.test.js`, 35/35.
 
+## Transportista estándar (9 de diciembre de 2026)
+
+- **Migración `20261212000000_reparto_estandar`:** crea el transportista «Reparto MICHOKS» de forma idempotente.
+- **Por qué:** en una instalación limpia no había ningún transportista, así que un pedido a domicilio no podía despacharse. El CI lo detectó.
+- **Pruebas:** `rda3.test.js` despacha con ese transportista. 35/35.
+
 ## Despliegue
 
 Render despliega la rama `main` (servicio `michoks-web`). Al arrancar ejecuta `server/scripts/railway-init.js`, que aplica la migración. Las credenciales viven en variables de entorno de Render (`DATABASE_URL`, `JWT_SECRET`, `CORS_ORIGIN`), nunca en el repositorio.
